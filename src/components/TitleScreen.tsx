@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Map, Play, Presentation, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
 import { AppWorkspace, LevelConfig, PlayerProfile } from '../types/game';
+import { LegalModal } from './LegalModal';
 import { PWAInstallButton } from './PWAInstallButton';
 import { SunstoneLogoMark } from './TileGlyph';
 
@@ -22,6 +23,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onToggleSound,
 }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const [showLegal, setShowLegal] = useState(false);
 
   const mainLevels = levels.filter((l) => !l.isCustom);
   const totalStars = Object.values(profile.completedLevels).reduce((sum, rec) => sum + rec.stars, 0);
@@ -174,8 +176,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* Single flat control-hint line */}
       <footer className="relative z-10 px-6 sm:px-10 pb-6 flex flex-wrap items-center justify-between gap-4 text-xs text-[#A8A095]">
         <span>Enter Play Now · Click Cluster to Fire · H Hint · R Restart · Esc Menu</span>
-        <span>108 Progressive Levels · Win Streaks · Web Ad Monetization</span>
+        <div className="flex items-center gap-3">
+          <span>108 Progressive Levels · Win Streaks</span>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => setShowLegal(true)}
+            className="text-[#C8C0B4] hover:text-amber-300 underline underline-offset-2 cursor-pointer"
+          >
+            Privacy &amp; Terms
+          </button>
+        </div>
       </footer>
+
+      {showLegal && <LegalModal onClose={() => setShowLegal(false)} />}
     </div>
   );
 };
