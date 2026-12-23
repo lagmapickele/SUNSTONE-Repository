@@ -2,7 +2,7 @@ export type TileColor = 'cobalt' | 'amber' | 'jade' | 'cinnabar' | 'plum';
 
 export type SpecialType = 'none' | 'line_h' | 'line_v' | 'bomb' | 'prism';
 
-export type CellKind = 'tile' | 'crate' | 'void';
+export type CellKind = 'tile' | 'crate' | 'void' | 'wall' | 'keg';
 
 export interface BoardCell {
   id: string;
@@ -14,11 +14,13 @@ export interface BoardCell {
   crateHp: number; // 0 if not crate, 1 or 2 if crate
   hasSeal: boolean;
   sealLit: boolean;
+  ashLocked?: boolean; // Cursed Ash veil over tile/crate — spreads if ignored!
+  kegFuse?: number; // Countdown turns for Volatile Ember Keg (disarm = 3x3 blast, 0 = -1 move penalty)
   isNew?: boolean;
   justForged?: boolean;
 }
 
-export type ObjectiveKind = 'color' | 'crate' | 'seal';
+export type ObjectiveKind = 'color' | 'crate' | 'seal' | 'keg' | 'ash';
 
 export interface LevelObjective {
   kind: ObjectiveKind;
@@ -32,12 +34,15 @@ export type DifficultyBand = 'Onboarding' | 'Flow' | 'Challenge' | 'Hard Spike' 
  * Cell code in level layout template:
  * '.' = normal tile
  * 'X' = void (hole)
+ * 'W' = indestructible carved basalt wall pillar (alters arena shape & gravity paths)
  * '1' = 1-HP clay crate
  * '2' = 2-HP reinforced clay crate
  * 'S' = normal tile over a gilded Sun-Seal
  * 'C' = 1-HP clay crate over a gilded Sun-Seal
+ * 'B' = Volatile Ember Keg (Risk/Reward: disarm for free 3x3 blast; fuse 0 = -1 Move)
+ * 'A' = Cursed Ash Veil over tile (Risk/Reward: spreads +1 if no ash cleared on turn; +120 pts when cleared)
  */
-export type LayoutCellCode = '.' | 'X' | '1' | '2' | 'S' | 'C';
+export type LayoutCellCode = '.' | 'X' | 'W' | '1' | '2' | 'S' | 'C' | 'B' | 'A';
 
 export interface ChapterMeta {
   id: number;
@@ -56,7 +61,7 @@ export interface LevelConfig {
   name: string;
   subtitle: string;
   difficulty: DifficultyBand;
-  gridSize: 6 | 7;
+  gridSize: 6 | 7 | 8;
   colorCount: 4 | 5;
   moves: number;
   targetScore: number;
@@ -74,6 +79,8 @@ export interface EconomyConfig {
   startingGems: number;
   hammerCostCoins: number;
   shuffleCostCoins: number;
+  crossBeamCostCoins: number;
+  colorNovaCostCoins: number;
   extraMovesCostGems: number;
   heartRefillCostGems: number;
   starBonusCoins: number;
@@ -107,6 +114,7 @@ export interface AdConfig {
   adsenseClientId: string;
   adsenseBannerSlotId: string;
   adsenseRectSlotId: string;
+  adsenseMultiplexSlotId: string;
 }
 
 export interface AdImpressionLog {
@@ -124,7 +132,7 @@ export interface LiveOpsMilestone {
   id: string;
   flamesRequired: number;
   label: string;
-  rewardType: 'coins' | 'gems' | 'hammer' | 'shuffle';
+  rewardType: 'coins' | 'gems' | 'hammer' | 'shuffle' | 'crossBeam' | 'colorNova';
   amount: number;
 }
 
@@ -150,6 +158,8 @@ export interface ShopOffer {
     gems?: number;
     hammer?: number;
     shuffle?: number;
+    crossBeam?: number;
+    colorNova?: number;
     hearts?: number;
   };
   highlightTag?: string;
@@ -168,6 +178,8 @@ export interface PlayerProfile {
   boosters: {
     hammer: number;
     shuffle: number;
+    crossBeam: number;
+    colorNova: number;
   };
   completedLevels: Record<number, LevelRecord>;
   liveOpsFlames: number;
@@ -208,4 +220,45 @@ export interface TelemetryEntry {
   adTriggered?: boolean;
 }
 
-export type AppWorkspace = 'TITLE' | 'MAP' | 'PLAY' | 'PRESENTATION' | 'BALANCING';
+export type AppWorkspace =
+  | 'START'
+  | 'LEVELS'
+  | 'GAME'
+  | 'RESULT'
+  | 'AD'
+  | 'INSTALL'
+  | 'CREDITS'
+  | 'PRESENTATION'
+  | 'BALANCING';
+
+export interface ActiveGameSnapshot {
+  levelId: number;
+  board: BoardCell[][];
+  movesLeft: number;
+  score: number;
+  objectiveProgress: number[];
+  attemptStats: {
+    movesUsed: number;
+    specialsForged: number;
+    chainsTriggered: number;
+    boostersUsed: number;
+    coinsSpent: number;
+    gemsSpent: number;
+    adContinued: boolean;
+  };
+}
+
+export interface GameResultPayload {
+  outcome: 'win' | 'out_of_moves';
+  level: LevelConfig;
+  score: number;
+  moveBonus: number;
+  movesLeft: number;
+  stars: number;
+  coinsEarned: number;
+  flamesEarned: number;
+  doubledClaimed: boolean;
+  objectiveProgress: number[];
+  adAlreadyUsed: boolean;
+  snapshot?: ActiveGameSnapshot;
+}

@@ -39,17 +39,17 @@ const SPONSOR_CREATIVES = [
   },
 ];
 
-function isValidAdSenseClient(id: string): boolean {
+export function isValidAdSenseClient(id: string): boolean {
   return /^ca-pub-\d{10,20}$/.test(id.trim());
 }
 
 /**
- * Dynamically injects Google AdSense script once a valid Publisher ID (ca-pub-...) is configured.
+ * Ensures the Google AdSense script is present once in document.head without duplicates.
  */
 function ensureAdSenseScript(clientId: string): void {
   if (!isValidAdSenseClient(clientId) || typeof document === 'undefined') return;
   const existing = document.querySelector<HTMLScriptElement>(
-    `script[data-sunstone-adsense="${clientId}"]`
+    'script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]'
   );
   if (existing) return;
   const script = document.createElement('script');
@@ -60,40 +60,70 @@ function ensureAdSenseScript(clientId: string): void {
   document.head.appendChild(script);
 }
 
-interface LiveAdSenseSlotProps {
+export interface LiveAdSenseSlotProps {
   clientId: string;
   slotId: string;
-  format: 'horizontal' | 'rectangle';
+  format?: 'auto' | 'autorelaxed' | 'horizontal' | 'rectangle';
+  minHeightPx?: number;
+  label?: string;
 }
 
-const LiveAdSenseSlot: React.FC<LiveAdSenseSlotProps> = ({ clientId, slotId, format }) => {
-  const pushedRef = useRef(false);
+export const LiveAdSenseSlot: React.FC<LiveAdSenseSlotProps> = ({
+  clientId,
+  slotId,
+  format = 'auto',
+  minHeightPx,
+  label,
+}) => {
+  const insRef = useRef<HTMLModElement | null>(null);
 
   useEffect(() => {
     ensureAdSenseScript(clientId);
-    if (!pushedRef.current) {
-      pushedRef.current = true;
-      try {
-        window.adsbygoogle = window.adsbygoogle || [];
-        window.adsbygoogle.push({});
-      } catch {
-        // AdSense push gracefully ignored in sandboxed/adblocked environments
-      }
+    const el = insRef.current;
+    if (!el) return;
+    if (el.getAttribute('data-adsbygoogle-status')) return;
+    try {
+      window.adsbygoogle = window.adsbygoogle || [];
+      window.adsbygoogle.push({});
+    } catch {
+      // Gracefully ignore AdSense push errors in sandboxed/adblocked environments
     }
   }, [clientId, slotId]);
 
+  const resolvedMinHeight =
+    minHeightPx ?? (format === 'horizontal' ? 72 : format === 'autorelaxed' ? 220 : 250);
+  const isMultiplex = format === 'autorelaxed';
+
   return (
-    <ins
-      className="adsbygoogle block w-full"
-      style={{
-        display: 'block',
-        minHeight: format === 'rectangle' ? '220px' : '54px',
-      }}
-      data-ad-client={clientId}
-      data-ad-slot={slotId}
-      data-ad-format={format === 'rectangle' ? 'rectangle' : 'horizontal'}
-      data-full-width-responsive="true"
-    />
+    <div
+      role="region"
+      aria-label={label || (isMultiplex ? 'Sponsored Recommendations Advertisement' : 'Advertisement')}
+      className="relative w-full overflow-hidden rounded-xl bg-[#0D1219]/90 border border-white/10"
+      style={{ minHeight: `${resolvedMinHeight}px` }}
+    >
+      {/* Subtle accessible slot frame visible while AdSense loads or when previewed locally */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 flex flex-col items-center justify-center gap-1 px-4 text-center"
+      >
+        <span className="text-[11px] font-medium uppercase tracking-widest text-[#9C9488]">
+          {isMultiplex ? 'Google AdSense · Multiplex Recommendations' : 'Google AdSense · Display Ad'}
+        </span>
+        <span className="text-[11px] font-mono-num text-[#6F695F]">
+          {clientId} · Slot {slotId}
+        </span>
+      </div>
+
+      <ins
+        ref={insRef}
+        className="adsbygoogle relative z-10"
+        style={{ display: 'block', minHeight: `${resolvedMinHeight}px` }}
+        data-ad-client={clientId}
+        data-ad-slot={slotId}
+        data-ad-format={format}
+        {...(!isMultiplex ? { 'data-full-width-responsive': 'true' } : {})}
+      />
+    </div>
   );
 };
 
@@ -318,15 +348,16 @@ export const WebBannerAdSlot: React.FC<WebBannerAdSlotProps> = ({
 
   if (hasLiveAdSense) {
     return (
-      <div className="w-full bg-[#10161F] border-t border-white/10 px-4 py-2">
+      <div className="w-full bg-[#10161F] border-t border-white/10 px-4 py-2.5">
         <div className="max-w-[760px] mx-auto">
-          <p className="text-[10px] font-mono-num text-[#8E877D] mb-1">
-            Advertisement · Google AdSense Leaderboard
+          <p className="text-[10px] tracking-wide uppercase text-[#8E877D] mb-1">
+            Advertisement
           </p>
           <LiveAdSenseSlot
             clientId={adConfig.adsenseClientId.trim()}
             slotId={adConfig.adsenseBannerSlotId.trim()}
-            format="horizontal"
+            format="auto"
+            minHeightPx={64}
           />
         </div>
       </div>
@@ -407,15 +438,15 @@ export const WebRectangleAdSpace: React.FC<WebRectangleAdSpaceProps> = ({
     isValidAdSenseClient(adConfig.adsenseClientId) && adConfig.adsenseRectSlotId.trim().length > 0;
 
   return (
-    <div className="p-4 bg-[#121822] border border-white/10 rounded-xl space-y-3">
-      <div className="flex items-center justify-between text-[11px] font-mono-num text-[#8E877D]">
-        <span>ADSPACE · 300×250</span>
+    <div className="p-4 bg-[#121822] border border-white/10 rounded-2xl space-y-2.5">
+      <div className="flex items-center justify-between text-[11px] text-[#8E877D]">
+        <span className="uppercase tracking-wide">Advertisement</span>
         <button
           type="button"
           onClick={onConfigureAds}
-          className="text-amber-300/90 hover:text-amber-200 font-sans cursor-pointer"
+          className="text-amber-300/80 hover:text-amber-200 cursor-pointer"
         >
-          AdSense Setup
+          Ad Info
         </button>
       </div>
 
@@ -423,7 +454,8 @@ export const WebRectangleAdSpace: React.FC<WebRectangleAdSpaceProps> = ({
         <LiveAdSenseSlot
           clientId={adConfig.adsenseClientId.trim()}
           slotId={adConfig.adsenseRectSlotId.trim()}
-          format="rectangle"
+          format="auto"
+          minHeightPx={250}
         />
       ) : (
         <div className="p-4 rounded-lg bg-gradient-to-br from-amber-500/12 via-[#18202C] to-[#0F141C] border border-white/8 space-y-3">
@@ -449,5 +481,43 @@ export const WebRectangleAdSpace: React.FC<WebRectangleAdSpaceProps> = ({
         </div>
       )}
     </div>
+  );
+};
+
+interface WebMultiplexAdSpaceProps {
+  adConfig: AdConfig;
+  title?: string;
+}
+
+/**
+ * Google AdSense Multiplex (autorelaxed) grid unit for below-content discovery spaces.
+ */
+export const WebMultiplexAdSpace: React.FC<WebMultiplexAdSpaceProps> = ({
+  adConfig,
+  title = 'Sponsored Content',
+}) => {
+  if (!adConfig.enabled) return null;
+
+  const clientId = adConfig.adsenseClientId.trim();
+  const slotId = adConfig.adsenseMultiplexSlotId.trim();
+  if (!isValidAdSenseClient(clientId) || !slotId) return null;
+
+  return (
+    <section
+      aria-label="Sponsored Content Advertisement"
+      className="w-full p-4 bg-[#121822] border border-white/10 rounded-2xl space-y-2.5"
+    >
+      <div className="flex items-center justify-between text-[11px] text-[#8E877D]">
+        <span className="uppercase tracking-wide">{title}</span>
+        <span>Advertisement</span>
+      </div>
+      <LiveAdSenseSlot
+        clientId={clientId}
+        slotId={slotId}
+        format="autorelaxed"
+        minHeightPx={220}
+        label="Multiplex Advertisement"
+      />
+    </section>
   );
 };

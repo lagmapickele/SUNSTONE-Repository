@@ -20,6 +20,9 @@ export default defineConfig(({ mode }) => {
         name: 'adsense-static-verification',
         transformIndexHtml(html) {
           if (!hasValidAdSense) return html;
+          if (html.includes('pagead2.googlesyndication.com/pagead/js/adsbygoogle.js')) {
+            return html;
+          }
           const tags = [
             `    <meta name="google-adsense-account" content="${adsenseClient}" />`,
             `    <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${adsenseClient}" crossorigin="anonymous"></script>`,

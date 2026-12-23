@@ -106,11 +106,13 @@ export const ShopModal: React.FC<ShopModalProps> = ({ profile, onBuyOffer, onClo
                   <h3 className="text-sm font-semibold text-[#F7F3EA]">{offer.name}</h3>
                   <p className="text-xs text-[#A8A095] mt-1 leading-relaxed">{offer.subtitle}</p>
                   <div className="flex flex-wrap items-center gap-3 mt-3 text-xs font-mono-num text-[#E5DEC9]">
-                    {offer.grants.coins && <span>+{offer.grants.coins} Xu</span>}
-                    {offer.grants.gems && <span>+{offer.grants.gems} Ngọc</span>}
-                    {offer.grants.hammer && <span>+{offer.grants.hammer} Búa</span>}
-                    {offer.grants.shuffle && <span>+{offer.grants.shuffle} Xáo</span>}
-                    {offer.grants.hearts && <span>Full {offer.grants.hearts} Tim</span>}
+                    {offer.grants.coins && <span>+{offer.grants.coins} Coins</span>}
+                    {offer.grants.gems && <span>+{offer.grants.gems} Gems</span>}
+                    {offer.grants.hammer && <span>+{offer.grants.hammer} Hammer</span>}
+                    {offer.grants.shuffle && <span>+{offer.grants.shuffle} Shuffle</span>}
+                    {offer.grants.crossBeam && <span>+{offer.grants.crossBeam} Cross Beam</span>}
+                    {offer.grants.colorNova && <span>+{offer.grants.colorNova} Color Nova</span>}
+                    {offer.grants.hearts && <span>Full {offer.grants.hearts} Hearts</span>}
                   </div>
                 </div>
 
@@ -218,14 +220,18 @@ export const LiveOpsModal: React.FC<LiveOpsModalProps> = ({
                   <div>
                     <p className="text-sm font-medium text-[#F7F3EA]">{m.label}</p>
                     <p className="text-xs text-[#A8A095] font-mono-num mt-0.5">
-                      Yêu cầu: {m.flamesRequired} Tia Lửa · Phần thưởng: +{m.amount}{' '}
+                      Requires: {m.flamesRequired} Flames · Reward: +{m.amount}{' '}
                       {m.rewardType === 'coins'
-                        ? 'Xu'
+                        ? 'Coins'
                         : m.rewardType === 'gems'
-                        ? 'Ngọc'
+                        ? 'Gems'
                         : m.rewardType === 'hammer'
-                        ? 'Búa Lò'
-                        : 'Xáo Bàn'}
+                        ? 'Hammer'
+                        : m.rewardType === 'crossBeam'
+                        ? 'Cross Beam'
+                        : m.rewardType === 'colorNova'
+                        ? 'Color Nova'
+                        : 'Shuffle'}
                     </p>
                   </div>
 

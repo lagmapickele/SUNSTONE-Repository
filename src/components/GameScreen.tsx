@@ -1,0 +1,1196 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Coins,
+  Crosshair,
+  Flame,
+  Gem,
+  Hammer,
+  Heart,
+  Lightbulb,
+  RotateCcw,
+  ShoppingBag,
+  Shuffle,
+  Sparkles,
+  Tv,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react';
+import { LIVEOPS_MILESTONES, TILE_META } from '../data/defaultConfig';
+import {
+  applyColorNovaBooster,
+  applyCrossBeamBooster,
+  applyHammerBooster,
+  createBoardFromLevel,
+  executeMove,
+  findBestHint,
+  findCluster,
+  getPreviewSpecialForSize,
+  injectStreakSpecials,
+  shuffleBoard,
+} from '../engine/puzzleLogic';
+import {
+  ActiveGameSnapshot,
+  AdConfig,
+  AppWorkspace,
+  BoardCell,
+  EconomyConfig,
+  GameResultPayload,
+  LevelConfig,
+  PlayerProfile,
+  ShopOffer,
+  SpecialType,
+  TelemetryEntry,
+} from '../types/game';
+import { soundEngine } from '../utils/soundEngine';
+import { LiveOpsModal, ShopModal } from './ShopAndLiveOpsModals';
+import {
+  AshVeilOverlay,
+  BasaltWallGlyph,
+  CrateGlyph,
+  EmberKegGlyph,
+  GlazeGlyph,
+  SpecialGlyph,
+} from './TileGlyph';
+import { ActiveAdRequest, WebBannerAdSlot, WebRectangleAdSpace } from './WebAdSystem';
+
+const BOARD_TEXTURE_SRC = '/src/assets/images/sunstone_board_surface_1797066101254.jpg';
+
+type ActivePowerUp = 'none' | 'hammer' | 'crossBeam' | 'colorNova';
+
+interface FloatingText {
+  id: number;
+  text: string;
+  subtext?: string;
+}
+
+interface GameScreenProps {
+  activeLevel: LevelConfig;
+  resumeSnapshot: ActiveGameSnapshot | null;
+  economy: EconomyConfig;
+  adConfig: AdConfig;
+  profile: PlayerProfile;
+  onConsumeResumeSnapshot: () => void;
+  onPreserveSnapshot: (snapshot: ActiveGameSnapshot) => void;
+  onFinishLevel: (result: GameResultPayload) => void;
+  onNavigate: (workspace: AppWorkspace) => void;
+  onToggleSound: () => void;
+  onUpdateProfile: (updater: (prev: PlayerProfile) => PlayerProfile) => void;
+  onBuyOffer: (offer: ShopOffer) => { ok: boolean; message: string };
+  onClaimMilestone: (milestoneId: string) => void;
+  onRecordTelemetry: (entry: TelemetryEntry) => void;
+  onTriggerAd: (req: ActiveAdRequest) => void;
+  onBannerClick: (levelId: number) => void;
+}
+
+export const GameScreen: React.FC<GameScreenProps> = ({
+  activeLevel,
+  resumeSnapshot,
+  economy,
+  adConfig,
+  profile,
+  onConsumeResumeSnapshot,
+  onPreserveSnapshot,
+  onFinishLevel,
+  onNavigate,
+  onToggleSound,
+  onUpdateProfile,
+  onBuyOffer,
+  onClaimMilestone,
+  onRecordTelemetry,
+  onTriggerAd,
+  onBannerClick,
+}) => {
+  const [board, setBoard] = useState<BoardCell[][]>(() => {
+    if (resumeSnapshot && resumeSnapshot.levelId === activeLevel.id) {
+      return resumeSnapshot.board;
+    }
+    return injectStreakSpecials(createBoardFromLevel(activeLevel), profile.winStreak);
+  });
+  const [movesLeft, setMovesLeft] = useState<number>(() => {
+    if (resumeSnapshot && resumeSnapshot.levelId === activeLevel.id) {
+      return resumeSnapshot.movesLeft;
+    }
+    const prevLosses = profile.consecutiveLossesOnLevel[activeLevel.id] ?? 0;
+    return activeLevel.moves + (prevLosses >= 2 ? 2 : 0);
+  });
+  const [score, setScore] = useState<number>(() =>
+    resumeSnapshot && resumeSnapshot.levelId === activeLevel.id ? resumeSnapshot.score : 0
+  );
+  const [objectiveProgress, setObjectiveProgress] = useState<number[]>(() =>
+    resumeSnapshot && resumeSnapshot.levelId === activeLevel.id
+      ? resumeSnapshot.objectiveProgress
+      : activeLevel.objectives.map(() => 0)
+  );
+  const [attemptStats, setAttemptStats] = useState(() =>
+    resumeSnapshot && resumeSnapshot.levelId === activeLevel.id
+      ? resumeSnapshot.attemptStats
+      : {
+          movesUsed: 0,
+          specialsForged: 0,
+          chainsTriggered: 0,
+          boostersUsed: 0,
+          coinsSpent: 0,
+          gemsSpent: 0,
+          adContinued: false,
+        }
+  );
+
+  const [hoveredCoord, setHoveredCoord] = useState<[number, number] | null>(null);
+  const [hintCoords, setHintCoords] = useState<Set<string>>(new Set());
+  const [blastCoords, setBlastCoords] = useState<Set<string>>(new Set());
+  const [activePowerUp, setActivePowerUp] = useState<ActivePowerUp>('none');
+  const [isShaking, setIsShaking] = useState<boolean>(false);
+  const [floatingTexts, setFloatingTexts] = useState<FloatingText[]>([]);
+  const [statusNotice, setStatusNotice] = useState<string | null>(() => {
+    if (resumeSnapshot && resumeSnapshot.levelId === activeLevel.id) {
+      return 'Board restored — keep going!';
+    }
+    const prevLosses = profile.consecutiveLossesOnLevel[activeLevel.id] ?? 0;
+    if (profile.winStreak >= 3) return `Win Streak ${profile.winStreak}: Started with Line Kiln + Bomb!`;
+    if (profile.winStreak === 2) return 'Win Streak 2: Started with a free Line Kiln!';
+    if (prevLosses >= 2) return 'Bonus Assist: +2 extra moves added to help you clear this level!';
+    return activeLevel.ftueTip ?? null;
+  });
+  const [showShop, setShowShop] = useState<boolean>(false);
+  const [showLiveOps, setShowLiveOps] = useState<boolean>(false);
+  const [boardImgFailed, setBoardImgFailed] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (resumeSnapshot && resumeSnapshot.levelId === activeLevel.id) {
+      onConsumeResumeSnapshot();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const resetLevel = useCallback(
+    (level: LevelConfig) => {
+      const prevLosses = profile.consecutiveLossesOnLevel[level.id] ?? 0;
+      const pityMoves = prevLosses >= 2 ? 2 : 0;
+      setBoard(injectStreakSpecials(createBoardFromLevel(level), profile.winStreak));
+      setMovesLeft(level.moves + pityMoves);
+      setScore(0);
+      setObjectiveProgress(level.objectives.map(() => 0));
+      setHoveredCoord(null);
+      setHintCoords(new Set());
+      setBlastCoords(new Set());
+      setActivePowerUp('none');
+      setStatusNotice(level.ftueTip ?? null);
+      setAttemptStats({
+        movesUsed: 0,
+        specialsForged: 0,
+        chainsTriggered: 0,
+        boostersUsed: 0,
+        coinsSpent: 0,
+        gemsSpent: 0,
+        adContinued: false,
+      });
+    },
+    [profile.consecutiveLossesOnLevel, profile.winStreak]
+  );
+
+  const spawnFloat = useCallback((text: string, subtext?: string) => {
+    const id = Date.now() + Math.random();
+    setFloatingTexts((prev) => [...prev.slice(-3), { id, text, subtext }]);
+    setTimeout(() => {
+      setFloatingTexts((prev) => prev.filter((item) => item.id !== id));
+    }, 900);
+  }, []);
+
+  const hoveredClusterInfo = useMemo(() => {
+    if (!hoveredCoord || activePowerUp !== 'none') {
+      return { coords: new Set<string>(), previewSpecial: 'none' as SpecialType, size: 0 };
+    }
+    const [hr, hc] = hoveredCoord;
+    const cell = board[hr]?.[hc];
+    if (!cell || cell.kind !== 'tile' || cell.ashLocked) {
+      return { coords: new Set<string>(), previewSpecial: 'none' as SpecialType, size: 0 };
+    }
+    if (cell.special !== 'none') {
+      return { coords: new Set<string>([`${hr},${hc}`]), previewSpecial: cell.special, size: 1 };
+    }
+    const cluster = findCluster(board, hr, hc);
+    if (cluster.length < 2) {
+      return { coords: new Set<string>(), previewSpecial: 'none' as SpecialType, size: 0 };
+    }
+    return {
+      coords: new Set(cluster.map(([r, c]) => `${r},${c}`)),
+      previewSpecial: getPreviewSpecialForSize(cluster.length),
+      size: cluster.length,
+    };
+  }, [hoveredCoord, board, activePowerUp]);
+
+  const computeStars = useCallback(
+    (finalScore: number): number => {
+      const [s1, s2, s3] = activeLevel.starThresholds;
+      if (finalScore >= s3) return 3;
+      if (finalScore >= s2) return 2;
+      if (finalScore >= s1) return 1;
+      return 1;
+    },
+    [activeLevel.starThresholds]
+  );
+
+  const evaluateEndState = useCallback(
+    (
+      nextBoard: BoardCell[][],
+      nextProgress: number[],
+      nextMoves: number,
+      nextScore: number,
+      nextStats: typeof attemptStats
+    ) => {
+      const allDone = activeLevel.objectives.every((obj, idx) => nextProgress[idx] >= obj.target);
+
+      if (allDone) {
+        const moveBonus = nextMoves * 180;
+        const finalScore = nextScore + moveBonus;
+        const stars = computeStars(finalScore);
+        const streakBonus = profile.winStreak >= 1 ? Math.round(activeLevel.coinReward * 0.15) : 0;
+        const coinsEarned = activeLevel.coinReward + stars * economy.starBonusCoins + streakBonus;
+        const flamesEarned = 18 + stars * 6;
+
+        soundEngine.playWin();
+
+        onUpdateProfile((prev) => {
+          const existing = prev.completedLevels[activeLevel.id];
+          const nextStreak = prev.winStreak + 1;
+          const nextLosses = { ...prev.consecutiveLossesOnLevel };
+          delete nextLosses[activeLevel.id];
+
+          return {
+            ...prev,
+            coins: prev.coins + coinsEarned,
+            liveOpsFlames: prev.liveOpsFlames + flamesEarned,
+            winStreak: nextStreak,
+            bestWinStreak: Math.max(prev.bestWinStreak, nextStreak),
+            levelsPlayedSinceAd: prev.levelsPlayedSinceAd + 1,
+            consecutiveLossesOnLevel: nextLosses,
+            questProgress: {
+              ...prev.questProgress,
+              levels_won: prev.questProgress.levels_won + 1,
+            },
+            completedLevels: {
+              ...prev.completedLevels,
+              [activeLevel.id]: {
+                stars: Math.max(existing?.stars ?? 0, stars),
+                bestScore: Math.max(existing?.bestScore ?? 0, finalScore),
+              },
+            },
+          };
+        });
+
+        onRecordTelemetry({
+          id: `tel_${Date.now()}`,
+          timestamp: Date.now(),
+          levelId: activeLevel.id,
+          levelName: activeLevel.name,
+          outcome: 'win',
+          movesUsed: nextStats.movesUsed,
+          movesLeft: nextMoves,
+          score: finalScore,
+          stars,
+          specialsForged: nextStats.specialsForged,
+          chainsTriggered: nextStats.chainsTriggered,
+          boostersUsed: nextStats.boostersUsed,
+          coinsEarned,
+          coinsSpent: nextStats.coinsSpent,
+          gemsSpent: nextStats.gemsSpent,
+          adTriggered: nextStats.adContinued,
+        });
+
+        onFinishLevel({
+          outcome: 'win',
+          level: activeLevel,
+          score: finalScore,
+          moveBonus,
+          movesLeft: nextMoves,
+          stars,
+          coinsEarned,
+          flamesEarned,
+          doubledClaimed: false,
+          objectiveProgress: nextProgress,
+          adAlreadyUsed: nextStats.adContinued,
+        });
+      } else if (nextMoves <= 0) {
+        soundEngine.playLose();
+        onUpdateProfile((prev) => ({
+          ...prev,
+          hearts: Math.max(0, prev.hearts - 1),
+        }));
+
+        onFinishLevel({
+          outcome: 'out_of_moves',
+          level: activeLevel,
+          score: nextScore,
+          moveBonus: 0,
+          movesLeft: 0,
+          stars: 0,
+          coinsEarned: 0,
+          flamesEarned: 0,
+          doubledClaimed: false,
+          objectiveProgress: nextProgress,
+          adAlreadyUsed: nextStats.adContinued,
+          snapshot: {
+            levelId: activeLevel.id,
+            board: nextBoard,
+            movesLeft: 0,
+            score: nextScore,
+            objectiveProgress: nextProgress,
+            attemptStats: nextStats,
+          },
+        });
+      }
+    },
+    [
+      activeLevel,
+      computeStars,
+      economy.starBonusCoins,
+      onFinishLevel,
+      onRecordTelemetry,
+      onUpdateProfile,
+      profile.winStreak,
+    ]
+  );
+
+  const computeNextProgress = useCallback(
+    (res: ReturnType<typeof executeMove>) =>
+      activeLevel.objectives.map((obj, idx) => {
+        const prevVal = objectiveProgress[idx] ?? 0;
+        if (obj.kind === 'color' && obj.color) return prevVal + (res.clearedColors[obj.color] ?? 0);
+        if (obj.kind === 'crate') return prevVal + res.cratesBroken;
+        if (obj.kind === 'seal') return prevVal + res.sealsLit;
+        if (obj.kind === 'keg') return prevVal + res.kegsDisarmed;
+        if (obj.kind === 'ash') return prevVal + res.ashCleared;
+        return prevVal;
+      }),
+    [activeLevel.objectives, objectiveProgress]
+  );
+
+  const handleCellClick = (r: number, c: number) => {
+    setHintCoords(new Set());
+    setStatusNotice(null);
+
+    // Active Power-Up Targeting (Hammer, Cross Beam, or Color Nova)
+    if (activePowerUp !== 'none') {
+      const res =
+        activePowerUp === 'hammer'
+          ? applyHammerBooster(board, r, c, activeLevel.colorCount)
+          : activePowerUp === 'crossBeam'
+          ? applyCrossBeamBooster(board, r, c, activeLevel.colorCount)
+          : applyColorNovaBooster(board, r, c, activeLevel.colorCount);
+
+      if (!res.valid) {
+        soundEngine.playInvalid();
+        if (activePowerUp === 'colorNova') {
+          setStatusNotice('Color Nova must target a colored ceramic tile.');
+        }
+        return;
+      }
+
+      soundEngine.playBlast(activePowerUp === 'hammer' ? 1 : 2);
+      if (activePowerUp !== 'hammer') {
+        setIsShaking(true);
+        setTimeout(() => setIsShaking(false), 240);
+      }
+
+      const usedPowerUp = activePowerUp;
+      setActivePowerUp('none');
+      setBoard(res.board);
+      const nextScore = score + res.points;
+      setScore(nextScore);
+
+      const nextProgress = computeNextProgress(res);
+      setObjectiveProgress(nextProgress);
+
+      const nextStats = { ...attemptStats, boostersUsed: attemptStats.boostersUsed + 1 };
+      setAttemptStats(nextStats);
+
+      const extraFlames = res.kegsDisarmed * 3 + res.ashCleared * 2;
+      onUpdateProfile((prev) => ({
+        ...prev,
+        boosters: {
+          ...prev.boosters,
+          hammer:
+            usedPowerUp === 'hammer' ? Math.max(0, prev.boosters.hammer - 1) : prev.boosters.hammer,
+          crossBeam:
+            usedPowerUp === 'crossBeam'
+              ? Math.max(0, prev.boosters.crossBeam - 1)
+              : prev.boosters.crossBeam,
+          colorNova:
+            usedPowerUp === 'colorNova'
+              ? Math.max(0, prev.boosters.colorNova - 1)
+              : prev.boosters.colorNova,
+        },
+        liveOpsFlames: prev.liveOpsFlames + economy.liveOpsFlamePerPop + extraFlames,
+        questProgress: {
+          ...prev.questProgress,
+          tiles_popped: prev.questProgress.tiles_popped + res.clearedCoords.length,
+        },
+      }));
+
+      const powerLabel =
+        usedPowerUp === 'hammer'
+          ? 'Kiln Hammer'
+          : usedPowerUp === 'crossBeam'
+          ? 'Cross Beam Blast!'
+          : 'Color Nova Sweep!';
+      spawnFloat(`+${res.points}`, powerLabel);
+      evaluateEndState(res.board, nextProgress, movesLeft, nextScore, nextStats);
+      return;
+    }
+
+    // Standard Move
+    const res = executeMove(board, r, c, activeLevel.colorCount);
+    if (!res.valid) {
+      soundEngine.playInvalid();
+      return;
+    }
+
+    if (res.chainsTriggered > 0 || res.kegsDisarmed > 0) {
+      soundEngine.playBlast(Math.max(1, res.chainsTriggered + res.kegsDisarmed));
+      setIsShaking(true);
+      setTimeout(() => setIsShaking(false), 240);
+    } else if (res.forgedSpecial !== 'none') {
+      soundEngine.playForge();
+    } else {
+      soundEngine.playPop(res.clearedCoords.length);
+    }
+    if (res.cratesDamaged > 0) {
+      setTimeout(() => soundEngine.playCrateCrack(), 45);
+    }
+
+    if (res.clearedCoords.length >= 5 || res.chainsTriggered > 0 || res.kegsDisarmed > 0) {
+      setBlastCoords(new Set(res.clearedCoords.map(([br, bc]) => `${br},${bc}`)));
+      setTimeout(() => setBlastCoords(new Set()), 200);
+    }
+
+    const nextMoves = Math.max(0, movesLeft - 1 - res.kegsExpiredPenalty);
+    const nextScore = score + res.points;
+    const nextProgress = computeNextProgress(res);
+
+    setBoard(res.board);
+    setMovesLeft(nextMoves);
+    setScore(nextScore);
+    setObjectiveProgress(nextProgress);
+
+    const nextStats = {
+      ...attemptStats,
+      movesUsed: attemptStats.movesUsed + 1,
+      specialsForged: attemptStats.specialsForged + (res.forgedSpecial !== 'none' ? 1 : 0),
+      chainsTriggered: attemptStats.chainsTriggered + res.chainsTriggered,
+    };
+    setAttemptStats(nextStats);
+
+    const flamesGain =
+      Math.max(1, Math.floor((res.clearedCoords.length * economy.liveOpsFlamePerPop) / 2)) +
+      res.kegsDisarmed * 3 +
+      res.ashCleared * 2;
+    onUpdateProfile((prev) => ({
+      ...prev,
+      liveOpsFlames: prev.liveOpsFlames + flamesGain,
+      questProgress: {
+        ...prev.questProgress,
+        tiles_popped: prev.questProgress.tiles_popped + res.clearedCoords.length,
+        specials_forged: prev.questProgress.specials_forged + (res.forgedSpecial !== 'none' ? 1 : 0),
+      },
+    }));
+
+    const specialLabel =
+      res.kegsExpiredPenalty > 0
+        ? `Keg Overheated! -${res.kegsExpiredPenalty} Move`
+        : res.kegsDisarmed > 0
+        ? `Ember Keg 3×3 Blast! (+${res.kegsDisarmed * 250})`
+        : res.ashCleared > 0
+        ? `Ash Cleared! (+${res.ashCleared * 120})`
+        : res.forgedSpecial === 'prism'
+        ? 'Sunstone Forged!'
+        : res.forgedSpecial === 'bomb'
+        ? 'Kiln Bomb!'
+        : res.forgedSpecial === 'line_h' || res.forgedSpecial === 'line_v'
+        ? 'Line Kiln!'
+        : res.chainsTriggered >= 2
+        ? `Chain ×${res.chainsTriggered}!`
+        : undefined;
+
+    spawnFloat(`+${res.points}`, specialLabel);
+
+    if (res.kegsExpiredPenalty > 0) {
+      setStatusNotice('An Ember Keg fuse expired and drained 1 extra Move! Detonate kegs early for free 3×3 blasts.');
+    } else if (res.ashSpreadCount > 0) {
+      setStatusNotice('Ash Blight spread to an adjacent tile! Pop next to Ash to stop it.');
+    } else if (res.autoShuffled) {
+      setStatusNotice('No moves left — board automatically reshuffled for free!');
+    }
+
+    evaluateEndState(res.board, nextProgress, nextMoves, nextScore, nextStats);
+  };
+
+  const triggerFreePowerUpAd = () => {
+    const currentSnapshot: ActiveGameSnapshot = {
+      levelId: activeLevel.id,
+      board,
+      movesLeft,
+      score,
+      objectiveProgress,
+      attemptStats,
+    };
+    onPreserveSnapshot(currentSnapshot);
+    onTriggerAd({
+      placement: 'rewarded_free_booster',
+      format: 'rewarded',
+      rewardTitle: '+1 Free Cross Beam & +1 Hammer',
+      rewardSubtitle: 'Finish watching this short ad to unlock tactical power-ups for your current board.',
+      levelId: activeLevel.id,
+      onComplete: () => {
+        onUpdateProfile((prev) => ({
+          ...prev,
+          boosters: {
+            ...prev.boosters,
+            hammer: prev.boosters.hammer + 1,
+            crossBeam: prev.boosters.crossBeam + 1,
+          },
+        }));
+        soundEngine.playCoin();
+      },
+    });
+  };
+
+  const activateOrBuyPowerUp = (
+    kind: 'hammer' | 'crossBeam' | 'colorNova',
+    count: number,
+    costCoins: number,
+    instruction: string,
+    label: string
+  ) => {
+    if (activePowerUp === kind) {
+      setActivePowerUp('none');
+      setStatusNotice(null);
+      return;
+    }
+    if (count > 0) {
+      setActivePowerUp(kind);
+      setStatusNotice(instruction);
+    } else if (profile.coins >= costCoins) {
+      onUpdateProfile((prev) => ({
+        ...prev,
+        coins: prev.coins - costCoins,
+        boosters: { ...prev.boosters, [kind]: prev.boosters[kind] + 1 },
+      }));
+      setAttemptStats((s) => ({ ...s, coinsSpent: s.coinsSpent + costCoins }));
+      soundEngine.playCoin();
+      setActivePowerUp(kind);
+      setStatusNotice(`Unlocked 1 ${label} (${costCoins} Coins). ${instruction}`);
+    } else {
+      setShowShop(true);
+    }
+  };
+
+  const handleUseShuffle = () => {
+    setActivePowerUp('none');
+    if (profile.boosters.shuffle > 0) {
+      onUpdateProfile((prev) => ({
+        ...prev,
+        boosters: { ...prev.boosters, shuffle: prev.boosters.shuffle - 1 },
+      }));
+      setBoard((prev) => shuffleBoard(prev, activeLevel.colorCount));
+      setAttemptStats((s) => ({ ...s, boostersUsed: s.boostersUsed + 1 }));
+      soundEngine.playForge();
+      setStatusNotice('Board shuffled!');
+    } else if (profile.coins >= economy.shuffleCostCoins) {
+      onUpdateProfile((prev) => ({
+        ...prev,
+        coins: prev.coins - economy.shuffleCostCoins,
+      }));
+      setBoard((prev) => shuffleBoard(prev, activeLevel.colorCount));
+      setAttemptStats((s) => ({
+        ...s,
+        boostersUsed: s.boostersUsed + 1,
+        coinsSpent: s.coinsSpent + economy.shuffleCostCoins,
+      }));
+      soundEngine.playCoin();
+      setStatusNotice(`Board shuffled (-${economy.shuffleCostCoins} Coins).`);
+    } else {
+      setShowShop(true);
+    }
+  };
+
+  const handleHint = useCallback(() => {
+    const best = findBestHint(board);
+    if (best.length > 0) {
+      setHintCoords(new Set(best.map(([r, c]) => `${r},${c}`)));
+      soundEngine.playPop(3);
+    }
+  }, [board]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showShop || showLiveOps) {
+        if (e.key === 'Escape') {
+          setShowShop(false);
+          setShowLiveOps(false);
+        }
+        return;
+      }
+      if (e.key === 'h' || e.key === 'H') handleHint();
+      if (e.key === 'r' || e.key === 'R') resetLevel(activeLevel);
+      if (e.key === 'Escape') {
+        if (activePowerUp !== 'none') setActivePowerUp('none');
+        else onNavigate('LEVELS');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeLevel, handleHint, activePowerUp, onNavigate, resetLevel, showLiveOps, showShop]);
+
+  const unclaimedMilestones = LIVEOPS_MILESTONES.filter(
+    (m) => profile.liveOpsFlames >= m.flamesRequired && !profile.claimedMilestones.includes(m.id)
+  ).length;
+
+  const starMax = activeLevel.starThresholds[2];
+  const scorePct = Math.min(100, Math.round((score / Math.max(1, starMax)) * 100));
+
+  const hasKegHazard = useMemo(() => board.some((row) => row.some((c) => c.kind === 'keg')), [board]);
+  const hasAshHazard = useMemo(() => board.some((row) => row.some((c) => c.ashLocked)), [board]);
+
+  return (
+    <div className="min-h-screen w-full bg-[#0D1219] text-[#F3EFE6] flex flex-col">
+      {/* Minimal Distraction-Free Game Header */}
+      <header className="w-full px-4 sm:px-6 py-3 bg-[#111721] border-b border-white/10 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => onNavigate('LEVELS')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-[#E5DEC9] hover:text-amber-300 bg-[#18202C] border border-white/10 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Levels</span>
+          </button>
+
+          <div className="truncate">
+            <p className="text-sm font-semibold text-[#F7F3EA] truncate">
+              Level {activeLevel.id} · {activeLevel.name}
+            </p>
+            <p className="text-[11px] text-[#A8A095] truncate">
+              {activeLevel.gridSize}×{activeLevel.gridSize} Arena · {activeLevel.difficulty}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="hidden md:flex items-center gap-3.5 px-3 py-1.5 bg-[#161E2A] border border-white/10 rounded-lg text-xs font-mono-num">
+            <span className="inline-flex items-center gap-1 text-amber-300">
+              <Flame className="w-3.5 h-3.5 text-amber-400" />
+              {profile.winStreak}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Coins className="w-3.5 h-3.5 text-amber-400" />
+              {profile.coins}
+            </span>
+            <span className="inline-flex items-center gap-1 text-amber-300">
+              <Gem className="w-3.5 h-3.5 text-amber-400" />
+              {profile.gems}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Heart className="w-3.5 h-3.5 text-rose-400" />
+              {profile.hearts}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowLiveOps(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium bg-[#18202C] hover:bg-[#222D3D] border border-white/10 rounded-lg cursor-pointer whitespace-nowrap"
+          >
+            <Flame className="w-4 h-4 text-amber-400" />
+            <span className="hidden sm:inline">Events</span>
+            {unclaimedMilestones > 0 && (
+              <span className="font-mono-num text-amber-300 font-semibold">({unclaimedMilestones})</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowShop(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium bg-[#18202C] hover:bg-[#222D3D] border border-white/10 rounded-lg cursor-pointer whitespace-nowrap"
+          >
+            <ShoppingBag className="w-4 h-4 text-amber-400" />
+            <span className="hidden sm:inline">Shop</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleSound}
+            aria-label={profile.soundEnabled ? 'Mute sound' : 'Unmute sound'}
+            className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center bg-[#18202C] border border-white/10 rounded-lg cursor-pointer"
+          >
+            {profile.soundEnabled ? (
+              <Volume2 className="w-4 h-4 text-amber-400" />
+            ) : (
+              <VolumeX className="w-4 h-4 text-[#8E877D]" />
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Spacious Centered Casual Playfield + Right Perimeter */}
+      <main className="flex-1 w-full max-w-[1220px] mx-auto px-4 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_300px] gap-8 items-start">
+        {/* Focal Center: Objectives + Board + Power-Ups */}
+        <section className="flex flex-col items-center">
+          {/* Moves & Goals Bar */}
+          <div className="w-full max-w-[560px] mb-3 grid grid-cols-3 gap-3">
+            <div className="px-4 py-3 bg-[#141B24] border border-white/10 rounded-xl flex flex-col justify-center">
+              <span className="text-[11px] text-[#A8A095]">Moves Left</span>
+              <span
+                className={`text-3xl font-bold font-mono-num leading-none mt-1 ${
+                  movesLeft <= 4 ? 'text-rose-400' : 'text-[#F7F3EA]'
+                }`}
+              >
+                {movesLeft}
+              </span>
+            </div>
+
+            <div className="col-span-2 px-4 py-3 bg-[#141B24] border border-white/10 rounded-xl flex items-center justify-around gap-2 flex-wrap">
+              {activeLevel.objectives.map((obj, idx) => {
+                const current = Math.min(obj.target, objectiveProgress[idx] ?? 0);
+                const remaining = Math.max(0, obj.target - current);
+                const done = remaining === 0;
+                return (
+                  <div key={idx} className="flex items-center gap-2">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center border ${
+                        obj.kind === 'color' && obj.color
+                          ? `bg-gradient-to-br ${TILE_META[obj.color].bg} ${TILE_META[obj.color].border} text-white`
+                          : obj.kind === 'crate'
+                          ? 'bg-[#4A3A2E] border-[#D4A373]/60 p-1'
+                          : obj.kind === 'keg'
+                          ? 'bg-[#451A12] border-amber-500/70 p-0.5'
+                          : obj.kind === 'ash'
+                          ? 'bg-[#1D2430] border-slate-400/60 text-slate-200'
+                          : 'bg-amber-500/20 border-amber-400/60 text-amber-300'
+                      }`}
+                    >
+                      {obj.kind === 'color' && obj.color && (
+                        <GlazeGlyph color={obj.color} className="w-5 h-5" />
+                      )}
+                      {obj.kind === 'crate' && <CrateGlyph hp={2} />}
+                      {obj.kind === 'keg' && <EmberKegGlyph fuse={3} />}
+                      {obj.kind === 'ash' && <Sparkles className="w-4 h-4 text-slate-300" />}
+                      {obj.kind === 'seal' && <Sparkles className="w-4 h-4" />}
+                    </div>
+                    <div className="leading-tight">
+                      <p className="text-[11px] text-[#A8A095]">
+                        {obj.kind === 'color' && obj.color
+                          ? TILE_META[obj.color].name
+                          : obj.kind === 'crate'
+                          ? 'Crates'
+                          : obj.kind === 'keg'
+                          ? 'Ember Kegs'
+                          : obj.kind === 'ash'
+                          ? 'Ash Veils'
+                          : 'Sun-Seals'}
+                      </p>
+                      <p
+                        className={`text-sm font-bold font-mono-num ${
+                          done ? 'text-emerald-400' : 'text-[#F7F3EA]'
+                        }`}
+                      >
+                        {done ? 'Done' : remaining}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Tip / Active Power-Up Targeting Bar */}
+          {statusNotice && (
+            <div className="w-full max-w-[560px] mb-3 px-4 py-2 text-xs text-[#E5DEC9] bg-[#161E2A] border border-white/10 rounded-xl flex items-center justify-between gap-2">
+              <span>{statusNotice}</span>
+              {activePowerUp !== 'none' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActivePowerUp('none');
+                    setStatusNotice(null);
+                  }}
+                  className="text-amber-300 hover:text-amber-200 font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Tactile Basalt Ceramic Arena */}
+          <div
+            className={`relative w-full max-w-[560px] aspect-square rounded-2xl p-3 sm:p-4 overflow-hidden border border-amber-400/25 shadow-2xl ${
+              isShaking ? 'animate-board-shake' : ''
+            }`}
+          >
+            {!boardImgFailed ? (
+              <img
+                src={BOARD_TEXTURE_SRC}
+                alt="Carved dark basalt puzzle surface"
+                referrerPolicy="no-referrer"
+                onError={() => setBoardImgFailed(true)}
+                className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
+              />
+            ) : (
+              <div className="absolute inset-0 bg-[#151A22]" />
+            )}
+            <div className="absolute inset-0 bg-[#0B0F16]/45 pointer-events-none" />
+
+            <div className="pointer-events-none absolute inset-x-0 top-6 z-30 flex flex-col items-center gap-1">
+              {floatingTexts.map((ft) => (
+                <div key={ft.id} className="animate-float-score text-center">
+                  <span className="font-mono-num text-xl font-bold text-amber-300 drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+                    {ft.text}
+                  </span>
+                  {ft.subtext && (
+                    <span className="block text-xs font-semibold text-[#F7F3EA] drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">
+                      {ft.subtext}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div
+              className="relative z-10 w-full h-full grid gap-1 sm:gap-1.5"
+              style={{
+                gridTemplateColumns: `repeat(${activeLevel.gridSize}, minmax(0, 1fr))`,
+                gridTemplateRows: `repeat(${activeLevel.gridSize}, minmax(0, 1fr))`,
+              }}
+              onMouseLeave={() => setHoveredCoord(null)}
+            >
+              {board.map((row, r) =>
+                row.map((cell, c) => {
+                  const key = `${r},${c}`;
+                  if (cell.kind === 'void') {
+                    return <div key={cell.id} className="rounded-lg bg-black/25" aria-hidden="true" />;
+                  }
+                  if (cell.kind === 'wall') {
+                    return (
+                      <div key={cell.id} className="p-0.5 select-none" aria-label="Basalt pillar">
+                        <BasaltWallGlyph />
+                      </div>
+                    );
+                  }
+
+                  const isHoveredCluster = hoveredClusterInfo.coords.has(key);
+                  const isOriginHover = hoveredCoord?.[0] === r && hoveredCoord?.[1] === c;
+                  const isHint = hintCoords.has(key);
+                  const isBlast = blastCoords.has(key);
+                  const isPowerTargeting = activePowerUp !== 'none';
+
+                  return (
+                    <button
+                      key={cell.id}
+                      type="button"
+                      onClick={() => handleCellClick(r, c)}
+                      onMouseEnter={() => setHoveredCoord([r, c])}
+                      aria-label={
+                        cell.kind === 'keg'
+                          ? `Ember keg fuse ${cell.kegFuse ?? 3} row ${r + 1} col ${c + 1}`
+                          : cell.kind === 'crate'
+                          ? `Clay crate HP ${cell.crateHp} row ${r + 1} col ${c + 1}`
+                          : `${cell.color ?? 'prism'} tile ${cell.ashLocked ? 'ash locked' : ''} ${
+                              cell.special !== 'none' ? cell.special : ''
+                            } row ${r + 1} col ${c + 1}`
+                      }
+                      className={`relative rounded-xl flex items-center justify-center transition-transform duration-150 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                        cell.hasSeal
+                          ? cell.sealLit
+                            ? 'ring-2 ring-amber-400/80 bg-amber-400/20'
+                            : 'ring-1 ring-amber-300/45 bg-amber-500/10'
+                          : ''
+                      } ${isHint ? 'animate-hint-pulse z-20' : ''} ${
+                        isPowerTargeting ? 'hover:scale-105 hover:ring-2 hover:ring-amber-300' : ''
+                      }`}
+                    >
+                      {cell.hasSeal && !cell.sealLit && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0.5 rounded-lg border border-dashed border-amber-300/60"
+                        />
+                      )}
+
+                      {cell.kind === 'keg' ? (
+                        <div className="w-full h-full p-0.5">
+                          <EmberKegGlyph fuse={cell.kegFuse ?? 3} />
+                        </div>
+                      ) : cell.kind === 'crate' ? (
+                        <div className="w-full h-full p-0.5">
+                          <CrateGlyph hp={cell.crateHp} />
+                        </div>
+                      ) : cell.special === 'prism' ? (
+                        <div
+                          className={`w-full h-full rounded-xl bg-gradient-to-br from-[#FDE68A] via-[#F59E0B] to-[#B45309] border border-amber-100/90 text-[#12161E] flex items-center justify-center shadow-lg ${
+                            cell.justForged ? 'animate-special-forge' : cell.isNew ? 'animate-tile-drop' : ''
+                          } ${isHoveredCluster ? 'scale-105 brightness-110' : ''}`}
+                        >
+                          <SpecialGlyph special="prism" className="w-6 h-6 sm:w-7 sm:h-7" />
+                        </div>
+                      ) : (
+                        <div
+                          className={`relative w-full h-full rounded-xl bg-gradient-to-br ${
+                            cell.color ? TILE_META[cell.color].bg : 'from-slate-600 to-slate-800'
+                          } border ${
+                            cell.color ? TILE_META[cell.color].border : 'border-white/20'
+                          } text-white flex items-center justify-center shadow-md ${
+                            cell.justForged
+                              ? 'animate-special-forge ring-2 ring-amber-300'
+                              : cell.isNew
+                              ? 'animate-tile-drop'
+                              : ''
+                          } ${
+                            isHoveredCluster ? 'scale-[1.05] brightness-115 ring-2 ring-white/80 z-10' : ''
+                          } ${isBlast ? 'brightness-150 scale-95' : ''}`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-1.5 top-1 h-1.5 rounded-full bg-white/20"
+                          />
+
+                          {cell.special !== 'none' ? (
+                            <SpecialGlyph special={cell.special} className="w-5 h-5 sm:w-6 sm:h-6 drop-shadow" />
+                          ) : isOriginHover && hoveredClusterInfo.previewSpecial !== 'none' ? (
+                            <SpecialGlyph
+                              special={hoveredClusterInfo.previewSpecial}
+                              className="w-5 h-5 sm:w-6 sm:h-6 text-amber-100 drop-shadow"
+                            />
+                          ) : (
+                            cell.color && (
+                              <GlazeGlyph color={cell.color} className="w-4 h-4 sm:w-5 sm:h-5 opacity-90" />
+                            )
+                          )}
+
+                          {cell.ashLocked && <AshVeilOverlay />}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          {/* 4-Power-Up Tactical Dock + Quick Hint/Restart */}
+          <div className="w-full max-w-[560px] mt-4 space-y-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  activateOrBuyPowerUp(
+                    'hammer',
+                    profile.boosters.hammer,
+                    economy.hammerCostCoins,
+                    'Tap any tile, crate, ash veil, or keg to hit it for free.',
+                    'Hammer'
+                  )
+                }
+                className={`min-h-[54px] px-3 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                  activePowerUp === 'hammer'
+                    ? 'bg-amber-400 text-[#12161E] border-amber-300 font-semibold'
+                    : 'bg-[#141B24] hover:bg-[#1C2634] border-white/10 text-[#F3EFE6]'
+                }`}
+              >
+                <Hammer className="w-4 h-4" />
+                <span className="whitespace-nowrap">
+                  Hammer ({profile.boosters.hammer > 0 ? profile.boosters.hammer : `${economy.hammerCostCoins}c`})
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  activateOrBuyPowerUp(
+                    'crossBeam',
+                    profile.boosters.crossBeam,
+                    economy.crossBeamCostCoins,
+                    'Tap any cell to fire a full Row + Column Cross Beam blast!',
+                    'Cross Beam'
+                  )
+                }
+                className={`min-h-[54px] px-3 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                  activePowerUp === 'crossBeam'
+                    ? 'bg-amber-400 text-[#12161E] border-amber-300 font-semibold'
+                    : 'bg-[#141B24] hover:bg-[#1C2634] border-amber-400/25 text-[#F3EFE6]'
+                }`}
+              >
+                <Crosshair className="w-4 h-4 text-amber-400" />
+                <span className="whitespace-nowrap">
+                  Cross Beam (
+                  {profile.boosters.crossBeam > 0
+                    ? profile.boosters.crossBeam
+                    : `${economy.crossBeamCostCoins}c`}
+                  )
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  activateOrBuyPowerUp(
+                    'colorNova',
+                    profile.boosters.colorNova,
+                    economy.colorNovaCostCoins,
+                    'Tap any colored tile to vaporize that entire color across the arena!',
+                    'Color Nova'
+                  )
+                }
+                className={`min-h-[54px] px-3 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                  activePowerUp === 'colorNova'
+                    ? 'bg-amber-400 text-[#12161E] border-amber-300 font-semibold'
+                    : 'bg-[#141B24] hover:bg-[#1C2634] border-amber-400/25 text-[#F3EFE6]'
+                }`}
+              >
+                <Zap className="w-4 h-4 text-amber-400" />
+                <span className="whitespace-nowrap">
+                  Color Nova (
+                  {profile.boosters.colorNova > 0
+                    ? profile.boosters.colorNova
+                    : `${economy.colorNovaCostCoins}c`}
+                  )
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleUseShuffle}
+                className="min-h-[54px] px-3 py-2 rounded-xl bg-[#141B24] hover:bg-[#1C2634] border border-white/10 text-xs font-medium text-[#F3EFE6] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+              >
+                <Shuffle className="w-4 h-4 text-amber-400" />
+                <span className="whitespace-nowrap">
+                  Shuffle (
+                  {profile.boosters.shuffle > 0
+                    ? profile.boosters.shuffle
+                    : `${economy.shuffleCostCoins}c`}
+                  )
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={handleHint}
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#141B24] hover:bg-[#1C2634] border border-white/10 text-xs font-medium text-[#E5DEC9] cursor-pointer"
+              >
+                <Lightbulb className="w-4 h-4 text-amber-400" />
+                <span>Hint (H)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => resetLevel(activeLevel)}
+                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#141B24] hover:bg-[#1C2634] border border-white/10 text-xs font-medium text-[#E5DEC9] cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4 text-[#C8C0B4]" />
+                <span>Restart Board (R)</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Right Perimeter: Score, Active Hazard Risk/Reward Guide, Free Power-Up Ad, AdSpace */}
+        <aside className="space-y-4">
+          <div className="p-4 bg-[#141B24] border border-white/10 rounded-2xl space-y-3">
+            <div className="flex items-baseline justify-between">
+              <span className="text-xs text-[#A8A095]">Score</span>
+              <span className="text-2xl font-bold font-mono-num text-[#F7F3EA]">
+                {score.toLocaleString()}
+              </span>
+            </div>
+
+            <div className="h-2.5 w-full bg-[#0D1219] rounded-full overflow-hidden border border-white/10">
+              <div
+                className="h-full bg-gradient-to-r from-amber-500 to-amber-300 transition-all duration-200"
+                style={{ width: `${scorePct}%` }}
+              />
+            </div>
+
+            <div className="flex items-center justify-between text-[11px] font-mono-num text-[#A8A095]">
+              {activeLevel.starThresholds.map((th, i) => (
+                <span key={i} className={score >= th ? 'text-amber-300 font-semibold' : ''}>
+                  {i + 1}★ {th}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {(hasKegHazard || hasAshHazard) && (
+            <div className="p-4 bg-[#181D27] border border-amber-400/25 rounded-2xl space-y-2.5 text-xs">
+              <p className="font-semibold text-amber-300">Arena Risk &amp; Reward</p>
+              {hasKegHazard && (
+                <p className="text-[#D6CFC2] leading-relaxed">
+                  <strong className="text-[#F7F3EA]">Ember Keg:</strong> Detonate before fuse 0 for a
+                  free 3×3 blast (+250 pts). Fuse 0 drains 1 Move!
+                </p>
+              )}
+              {hasAshHazard && (
+                <p className="text-[#D6CFC2] leading-relaxed">
+                  <strong className="text-[#F7F3EA]">Ash Blight:</strong> Spreads +1 tile if ignored
+                  on a turn. Clearing Ash grants +120 bonus score!
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="p-4 bg-[#141B24] border border-white/10 rounded-2xl space-y-2 text-xs">
+            <p className="font-semibold text-[#F7F3EA]">Special Combos</p>
+            <div className="flex justify-between text-[#B5AEA2]">
+              <span>5–6 Tiles</span>
+              <span className="text-amber-300 font-medium">Line Kiln</span>
+            </div>
+            <div className="flex justify-between text-[#B5AEA2]">
+              <span>7–8 Tiles</span>
+              <span className="text-amber-300 font-medium">3×3 Bomb</span>
+            </div>
+            <div className="flex justify-between text-[#B5AEA2]">
+              <span>9+ Tiles</span>
+              <span className="text-amber-300 font-medium">Sunstone Prism</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={triggerFreePowerUpAd}
+            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-[#18202C] hover:bg-[#222D3D] border border-amber-400/35 text-amber-300 rounded-xl cursor-pointer"
+          >
+            <Tv className="w-4 h-4" />
+            <span>Watch Ad · Cross Beam + Hammer</span>
+          </button>
+
+          <WebRectangleAdSpace
+            adConfig={adConfig}
+            levelId={activeLevel.id}
+            onClickSlot={() => onBannerClick(activeLevel.id)}
+            onConfigureAds={() => onNavigate('CREDITS')}
+          />
+        </aside>
+      </main>
+
+      <WebBannerAdSlot
+        adConfig={adConfig}
+        levelId={activeLevel.id}
+        onBannerClick={() => onBannerClick(activeLevel.id)}
+        onTriggerBonusAd={triggerFreePowerUpAd}
+      />
+
+      {showShop && (
+        <ShopModal profile={profile} onBuyOffer={onBuyOffer} onClose={() => setShowShop(false)} />
+      )}
+
+      {showLiveOps && (
+        <LiveOpsModal
+          profile={profile}
+          onClaimMilestone={onClaimMilestone}
+          onClose={() => setShowLiveOps(false)}
+        />
+      )}
+    </div>
+  );
+};

@@ -182,6 +182,75 @@ export const CrateGlyph: React.FC<{ hp: number }> = ({ hp }) => (
   </svg>
 );
 
+export const BasaltWallGlyph: React.FC = () => (
+  <svg viewBox="0 0 40 40" fill="none" className="w-full h-full" aria-hidden="true">
+    <rect x="2" y="2" width="36" height="36" rx="7" fill="#171E28" stroke="#475569" strokeWidth="1.6" />
+    <path d="M8 10L20 6L32 10V30L20 34L8 30V10Z" fill="#232D3B" stroke="#64748B" strokeOpacity="0.6" strokeWidth="1.3" />
+    <path d="M12 15L20 12L28 15M12 25L20 28L28 25" stroke="#94A3B8" strokeOpacity="0.45" strokeWidth="1.3" strokeLinecap="round" />
+    <circle cx="20" cy="20" r="2.2" fill="#64748B" />
+  </svg>
+);
+
+export const EmberKegGlyph: React.FC<{ fuse: number }> = ({ fuse }) => {
+  const urgent = fuse <= 1;
+  return (
+    <div className="relative w-full h-full flex items-center justify-center">
+      <svg viewBox="0 0 40 40" fill="none" className="w-full h-full" aria-hidden="true">
+        <rect
+          x="4"
+          y="5"
+          width="32"
+          height="31"
+          rx="8"
+          fill={urgent ? '#5C1919' : '#451A12'}
+          stroke={urgent ? '#FB7185' : '#F59E0B'}
+          strokeWidth={urgent ? '2.4' : '1.8'}
+        />
+        <path d="M8 14H32M8 26H32" stroke="#D97706" strokeWidth="1.6" strokeOpacity="0.7" />
+        <circle cx="20" cy="20" r="6" fill={urgent ? '#F43F5E' : '#F97316'} fillOpacity="0.32" />
+        <path d="M20 3V8" stroke="#FDE68A" strokeWidth="2.2" strokeLinecap="round" />
+        <circle cx="20" cy="3" r="2" fill={urgent ? '#FDA4AF' : '#FBBF24'} />
+      </svg>
+      <span
+        className={`absolute font-mono-num text-xs sm:text-sm font-extrabold drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)] ${
+          urgent ? 'text-rose-200' : 'text-amber-200'
+        }`}
+      >
+        {fuse}
+      </span>
+    </div>
+  );
+};
+
+export const AshVeilOverlay: React.FC = () => (
+  <svg
+    viewBox="0 0 40 40"
+    fill="none"
+    className="pointer-events-none absolute inset-0 w-full h-full z-20"
+    aria-hidden="true"
+  >
+    <rect
+      x="1.5"
+      y="1.5"
+      width="37"
+      height="37"
+      rx="9"
+      fill="#0B0E14"
+      fillOpacity="0.58"
+      stroke="#94A3B8"
+      strokeWidth="1.8"
+      strokeDasharray="4 2"
+    />
+    <path
+      d="M8 12L17 20L10 30M32 10L23 19L30 30M15 8L25 32"
+      stroke="#CBD5E1"
+      strokeOpacity="0.75"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
 export const SunstoneLogoMark: React.FC<{ className?: string }> = ({ className = 'w-11 h-11' }) => (
   <svg viewBox="0 0 48 48" fill="none" className={className} aria-hidden="true">
     <rect x="4" y="4" width="40" height="40" rx="10" fill="#18202C" stroke="#D97706" strokeWidth="1.8" />

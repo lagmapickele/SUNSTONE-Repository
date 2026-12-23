@@ -10,7 +10,7 @@ import {
   Trash2,
   Tv,
 } from 'lucide-react';
-import { CHAPTERS } from '../data/defaultConfig';
+import { buildChaptersForLevels } from '../data/levelGenerator';
 import {
   AdConfig,
   AdImpressionLog,
@@ -52,6 +52,9 @@ const BRUSH_OPTIONS: { code: LayoutCellCode; label: string; short: string; cls: 
   { code: '2', label: 'Đất Nung 2-HP', short: '2HP', cls: 'bg-[#5C4433] text-amber-300 border-[#D4A373]' },
   { code: 'S', label: 'Ấn Ký Vàng', short: 'Seal', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/60' },
   { code: 'C', label: 'Đất Sét + Ấn Ký', short: 'C+S', cls: 'bg-amber-900/50 text-amber-200 border-amber-400/70' },
+  { code: 'W', label: 'Cột Đá Basalt (Wall)', short: 'Wall', cls: 'bg-[#171E28] text-slate-300 border-slate-500/70' },
+  { code: 'B', label: 'Thùng Lửa (Ember Keg)', short: 'Keg', cls: 'bg-[#451A12] text-amber-300 border-amber-500/80' },
+  { code: 'A', label: 'Tro Nguyền (Ash Veil)', short: 'Ash', cls: 'bg-[#151A22] text-slate-200 border-slate-400/70' },
   { code: 'X', label: 'Ô Trống (Void)', short: 'Void', cls: 'bg-[#090C11] text-[#66605A] border-white/5' },
 ];
 
@@ -85,27 +88,30 @@ export const BalancingStudio: React.FC<BalancingStudioProps> = ({
   const [arpdau, setArpdau] = useState<number>(0.18);
 
   // Visual Level Editor state
-  const [editorSize, setEditorSize] = useState<6 | 7>(6);
+  const [editorSize, setEditorSize] = useState<6 | 7 | 8>(7);
   const [editorColors, setEditorColors] = useState<4 | 5>(4);
   const [editorMoves, setEditorMoves] = useState<number>(18);
   const [editorName, setEditorName] = useState<string>('Màn Thiết Kế Riêng');
   const [brush, setBrush] = useState<LayoutCellCode>('1');
   const [editorGrid, setEditorGrid] = useState<LayoutCellCode[][]>(() =>
-    Array.from({ length: 6 }, (_, r) =>
-      Array.from({ length: 6 }, (_, c) => {
-        if ((r === 2 || r === 3) && (c === 2 || c === 3)) return 'S';
-        if ((r === 1 || r === 4) && (c === 1 || c === 4)) return '1';
+    Array.from({ length: 7 }, (_, r) =>
+      Array.from({ length: 7 }, (_, c) => {
+        if ((r === 2 || r === 4) && (c === 2 || c === 4)) return 'S';
+        if (r === 3 && c === 3) return 'B';
+        if ((r === 1 || r === 5) && (c === 1 || c === 5)) return '1';
         return '.';
       })
     )
   );
+
+  const dynamicChapters = useMemo(() => buildChaptersForLevels(levels), [levels]);
 
   const visibleLevels = useMemo(() => {
     if (chapterFilter === 0) return levels;
     return levels.filter((l) => l.chapterId === chapterFilter || l.isCustom);
   }, [levels, chapterFilter]);
 
-  const handleResizeEditor = (nextSize: 6 | 7) => {
+  const handleResizeEditor = (nextSize: 6 | 7 | 8) => {
     setEditorSize(nextSize);
     setEditorGrid(
       Array.from({ length: nextSize }, (_, r) =>
@@ -123,21 +129,29 @@ export const BalancingStudio: React.FC<BalancingStudioProps> = ({
   const editorCounts = useMemo(() => {
     let crates = 0;
     let seals = 0;
+    let kegs = 0;
+    let ash = 0;
     let playable = 0;
     editorGrid.forEach((row) =>
       row.forEach((cell) => {
         if (cell === '1' || cell === '2' || cell === 'C') crates += 1;
         if (cell === 'S' || cell === 'C') seals += 1;
-        if (cell !== 'X') playable += 1;
+        if (cell === 'B') kegs += 1;
+        if (cell === 'A') ash += 1;
+        if (cell !== 'X' && cell !== 'W') playable += 1;
       })
     );
-    return { crates, seals, playable };
+    return { crates, seals, kegs, ash, playable };
   }, [editorGrid]);
 
   const handleLaunchCustomLevel = () => {
     const objectives: LevelObjective[] = [];
-    if (editorCounts.crates > 0) objectives.push({ kind: 'crate', target: editorCounts.crates });
-    if (editorCounts.seals > 0) objectives.push({ kind: 'seal', target: editorCounts.seals });
+    if (editorCounts.kegs > 0) objectives.push({ kind: 'keg', target: editorCounts.kegs });
+    if (editorCounts.ash > 0) objectives.push({ kind: 'ash', target: editorCounts.ash });
+    if (editorCounts.crates > 0 && objectives.length < 3)
+      objectives.push({ kind: 'crate', target: editorCounts.crates });
+    if (editorCounts.seals > 0 && objectives.length < 3)
+      objectives.push({ kind: 'seal', target: editorCounts.seals });
     if (objectives.length === 0) {
       objectives.push({ kind: 'color', color: 'cobalt', target: 20 });
       objectives.push({ kind: 'color', color: 'amber', target: 20 });
@@ -651,7 +665,7 @@ export const BalancingStudio: React.FC<BalancingStudioProps> = ({
                   className="px-3 py-2 text-xs bg-[#18202C] border border-white/12 rounded-lg text-[#F7F3EA]"
                 >
                   <option value={0}>Tất cả ({levels.length} vòng)</option>
-                  {CHAPTERS.map((ch) => (
+                  {dynamicChapters.map((ch) => (
                     <option key={ch.id} value={ch.id}>
                       {ch.name} (Lv.{ch.startLevel}–{ch.endLevel})
                     </option>
@@ -664,7 +678,7 @@ export const BalancingStudio: React.FC<BalancingStudioProps> = ({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#18202C] hover:bg-[#222D3D] border border-white/10 rounded-lg text-[#F3EFE6] cursor-pointer whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Export 108 CSV</span>
+                  <span>Export {levels.length} CSV</span>
                 </button>
                 <button
                   type="button"
@@ -1003,11 +1017,12 @@ export const BalancingStudio: React.FC<BalancingStudioProps> = ({
                     <label className="block text-[#A8A095] mb-1">Kích thước</label>
                     <select
                       value={editorSize}
-                      onChange={(e) => handleResizeEditor(Number(e.target.value) as 6 | 7)}
+                      onChange={(e) => handleResizeEditor(Number(e.target.value) as 6 | 7 | 8)}
                       className="w-full px-2.5 py-2 bg-[#0D1219] border border-white/15 rounded-lg text-[#F7F3EA]"
                     >
                       <option value={6}>6×6</option>
                       <option value={7}>7×7</option>
+                      <option value={8}>8×8</option>
                     </select>
                   </div>
                   <div>

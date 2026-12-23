@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AdScreen } from './components/AdScreen';
 import { BalancingStudio } from './components/BalancingStudio';
-import { PlayableGame } from './components/PlayableGame';
+import { CreditsScreen } from './components/CreditsScreen';
+import { GameScreen } from './components/GameScreen';
+import { InstallScreen } from './components/InstallScreen';
+import { LevelScreen } from './components/LevelScreen';
 import { PresentationDeck } from './components/PresentationDeck';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import { ResultScreen } from './components/ResultScreen';
 import { LiveOpsModal, ShopModal } from './components/ShopAndLiveOpsModals';
-import { TitleScreen } from './components/TitleScreen';
-import { ActiveAdRequest, WebAdPlayerModal } from './components/WebAdSystem';
-import { WorldMapView } from './components/WorldMapView';
+import { StartScreen } from './components/StartScreen';
+import { ActiveAdRequest } from './components/WebAdSystem';
 import {
-  CHAPTERS,
   DAILY_QUESTS,
   DEFAULT_AD_CONFIG,
   DEFAULT_ECONOMY,
@@ -16,11 +19,14 @@ import {
   DEFAULT_PROFILE,
   LIVEOPS_MILESTONES,
 } from './data/defaultConfig';
+import { generateNextChapterLevels, getChapterMeta } from './data/levelGenerator';
 import {
+  ActiveGameSnapshot,
   AdConfig,
   AdImpressionLog,
   AppWorkspace,
   EconomyConfig,
+  GameResultPayload,
   LevelConfig,
   PlayerProfile,
   ShopOffer,
@@ -52,27 +58,59 @@ function loadFromStorage<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
-  const [workspace, setWorkspace] = useState<AppWorkspace>('TITLE');
+  const [workspace, setWorkspace] = useState<AppWorkspace>('START');
   const [levels, setLevels] = useState<LevelConfig[]>(() => {
     const stored = loadFromStorage<LevelConfig[]>(STORAGE_KEYS.levels, DEFAULT_LEVELS);
-    return stored.length >= 108 ? stored : DEFAULT_LEVELS;
+    if (stored.length < DEFAULT_LEVELS.length) {
+      // Seamlessly upgrade returning 108-level saves to include new chapters 12–16 (158 levels)
+      const customOnes = stored.filter((l) => l.isCustom);
+      return [...DEFAULT_LEVELS, ...customOnes];
+    }
+    return stored;
   });
   const [economy, setEconomy] = useState<EconomyConfig>(() =>
     loadFromStorage(STORAGE_KEYS.economy, DEFAULT_ECONOMY)
   );
-  const [adConfig, setAdConfig] = useState<AdConfig>(() =>
-    loadFromStorage(STORAGE_KEYS.adConfig, DEFAULT_AD_CONFIG)
-  );
+  const [adConfig, setAdConfig] = useState<AdConfig>(() => {
+    const stored = loadFromStorage(STORAGE_KEYS.adConfig, DEFAULT_AD_CONFIG);
+    return {
+      ...stored,
+      adsenseClientId: stored.adsenseClientId?.trim() || DEFAULT_AD_CONFIG.adsenseClientId,
+      adsenseBannerSlotId:
+        stored.adsenseBannerSlotId?.trim() || DEFAULT_AD_CONFIG.adsenseBannerSlotId,
+      adsenseRectSlotId: stored.adsenseRectSlotId?.trim() || DEFAULT_AD_CONFIG.adsenseRectSlotId,
+      adsenseMultiplexSlotId:
+        stored.adsenseMultiplexSlotId?.trim() || DEFAULT_AD_CONFIG.adsenseMultiplexSlotId,
+    };
+  });
   const [adLogs, setAdLogs] = useState<AdImpressionLog[]>(() =>
     loadFromStorage(STORAGE_KEYS.adLogs, [])
   );
-  const [profile, setProfile] = useState<PlayerProfile>(() =>
-    loadFromStorage(STORAGE_KEYS.profile, DEFAULT_PROFILE)
-  );
+  const [profile, setProfile] = useState<PlayerProfile>(() => {
+    const stored = loadFromStorage(STORAGE_KEYS.profile, DEFAULT_PROFILE);
+    return {
+      ...stored,
+      boosters: {
+        hammer: stored.boosters?.hammer ?? DEFAULT_PROFILE.boosters.hammer,
+        shuffle: stored.boosters?.shuffle ?? DEFAULT_PROFILE.boosters.shuffle,
+        crossBeam: stored.boosters?.crossBeam ?? DEFAULT_PROFILE.boosters.crossBeam,
+        colorNova: stored.boosters?.colorNova ?? DEFAULT_PROFILE.boosters.colorNova,
+      },
+    };
+  });
   const [telemetry, setTelemetry] = useState<TelemetryEntry[]>(() =>
     loadFromStorage(STORAGE_KEYS.telemetry, [])
   );
-  const [activeLevelId, setActiveLevelId] = useState<number>(1);
+
+  const [activeLevelId, setActiveLevelId] = useState<number>(() => {
+    const completed = Object.keys(
+      loadFromStorage<PlayerProfile>(STORAGE_KEYS.profile, DEFAULT_PROFILE).completedLevels
+    );
+    return Math.min(DEFAULT_LEVELS.length, completed.length + 1);
+  });
+  const [gameSessionKey, setGameSessionKey] = useState<number>(1);
+  const [resumeSnapshot, setResumeSnapshot] = useState<ActiveGameSnapshot | null>(null);
+  const [activeResult, setActiveResult] = useState<GameResultPayload | null>(null);
   const [activeAdRequest, setActiveAdRequest] = useState<ActiveAdRequest | null>(null);
   const [mapShopOpen, setMapShopOpen] = useState(false);
   const [mapLiveOpsOpen, setMapLiveOpsOpen] = useState(false);
@@ -95,55 +133,55 @@ export default function App() {
   }, [adConfig, adLogs, economy, levels, profile, telemetry]);
 
   const activeLevel = levels.find((l) => l.id === activeLevelId) ?? levels[0];
+  const activeLevelIdx = levels.findIndex((l) => l.id === activeLevel.id);
+  const nextLevelObj =
+    activeLevelIdx >= 0 && activeLevelIdx < levels.length - 1 ? levels[activeLevelIdx + 1] : null;
 
   const handleToggleSound = useCallback(() => {
     setProfile((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }));
   }, []);
 
-  const handleStartPlay = useCallback((levelId?: number) => {
-    if (typeof levelId === 'number') setActiveLevelId(levelId);
-    setWorkspace('PLAY');
+  const handleRecordTelemetry = useCallback((entry: TelemetryEntry) => {
+    setTelemetry((prev) => [entry, ...prev].slice(0, 80));
   }, []);
 
-  const handleUpdateLevel = useCallback((levelId: number, patch: Partial<LevelConfig>) => {
-    setLevels((prev) => prev.map((l) => (l.id === levelId ? { ...l, ...patch } : l)));
-  }, []);
-
-  const handleResetLevels = useCallback(() => {
-    setLevels(DEFAULT_LEVELS);
-    setActiveLevelId(1);
-  }, []);
-
-  const handleUpdateEconomy = useCallback((patch: Partial<EconomyConfig>) => {
-    setEconomy((prev) => ({ ...prev, ...patch }));
-  }, []);
-
-  const handleResetEconomy = useCallback(() => {
-    setEconomy(DEFAULT_ECONOMY);
-  }, []);
-
-  const handleUpdateAdConfig = useCallback((patch: Partial<AdConfig>) => {
-    setAdConfig((prev) => ({ ...prev, ...patch }));
-  }, []);
-
-  const handleResetAdConfig = useCallback(() => {
-    setAdConfig(DEFAULT_AD_CONFIG);
-  }, []);
-
-  const handleSaveAndPlayCustomLevel = useCallback((customLevel: LevelConfig) => {
+  const handleGenerateMoreLevels = useCallback((): number => {
+    const mainLevels = levels.filter((l) => !l.isCustom);
+    const maxId = mainLevels.length > 0 ? Math.max(...mainLevels.map((l) => l.id)) : 158;
+    const newBatch = generateNextChapterLevels(maxId, 10);
     setLevels((prev) => {
-      const withoutOldCustom = prev.filter((l) => l.id !== customLevel.id);
-      return [...withoutOldCustom, customLevel];
+      const customs = prev.filter((l) => l.isCustom);
+      const mains = prev.filter((l) => !l.isCustom);
+      return [...mains, ...newBatch, ...customs];
     });
-    setActiveLevelId(customLevel.id);
-    setWorkspace('PLAY');
+    soundEngine.playForge();
+    return newBatch[0].chapterId;
+  }, [levels]);
+
+  const launchFreshLevel = useCallback((levelId: number) => {
+    setActiveLevelId(levelId);
+    setActiveResult(null);
+    setResumeSnapshot(null);
+    setGameSessionKey((k) => k + 1);
+    setWorkspace('GAME');
   }, []);
 
-  // Unified Web Ad Trigger Dispatcher + Impression Revenue Logger
-  const handleTriggerAd = useCallback(
-    (req: ActiveAdRequest) => {
+  const handleStartPlay = useCallback(
+    (levelId?: number) => {
+      const targetId = typeof levelId === 'number' ? levelId : activeLevelId;
+      launchFreshLevel(targetId);
+    },
+    [activeLevelId, launchFreshLevel]
+  );
+
+  // Dedicated full-viewport Clear Ad Screen launcher
+  const openAdScreen = useCallback(
+    (req: ActiveAdRequest, returnTo: AppWorkspace, nextOnComplete?: AppWorkspace) => {
+      const targetAfterComplete = nextOnComplete ?? returnTo;
+
       if (!adConfig.enabled) {
         req.onComplete(false);
+        setWorkspace(targetAfterComplete);
         return;
       }
 
@@ -178,12 +216,15 @@ export default function App() {
 
           setActiveAdRequest(null);
           req.onComplete(clickedSponsor);
+          setWorkspace(targetAfterComplete);
         },
         onDismiss: () => {
           setActiveAdRequest(null);
           req.onDismiss?.();
+          setWorkspace(returnTo);
         },
       });
+      setWorkspace('AD');
     },
     [adConfig]
   );
@@ -206,15 +247,256 @@ export default function App() {
     [adConfig.ecpmBannerUsd]
   );
 
+  // Level completion / Out-of-moves handler -> transitions cleanly to Result Screen
+  const handleFinishLevel = useCallback((result: GameResultPayload) => {
+    setResumeSnapshot(null);
+    setActiveResult(result);
+    setWorkspace('RESULT');
+  }, []);
+
+  const commitOutOfMovesLoss = useCallback(
+    (result: GameResultPayload) => {
+      if (result.outcome !== 'out_of_moves') return;
+      const stats = result.snapshot?.attemptStats;
+      setProfile((prev) => ({
+        ...prev,
+        winStreak: 0,
+        consecutiveLossesOnLevel: {
+          ...prev.consecutiveLossesOnLevel,
+          [result.level.id]: (prev.consecutiveLossesOnLevel[result.level.id] ?? 0) + 1,
+        },
+      }));
+      if (stats) {
+        handleRecordTelemetry({
+          id: `tel_${Date.now()}`,
+          timestamp: Date.now(),
+          levelId: result.level.id,
+          levelName: result.level.name,
+          outcome: 'loss',
+          movesUsed: stats.movesUsed,
+          movesLeft: 0,
+          score: result.score,
+          stars: 0,
+          specialsForged: stats.specialsForged,
+          chainsTriggered: stats.chainsTriggered,
+          boostersUsed: stats.boostersUsed,
+          coinsEarned: 0,
+          coinsSpent: stats.coinsSpent,
+          gemsSpent: stats.gemsSpent,
+          adTriggered: stats.adContinued,
+        });
+      }
+    },
+    [handleRecordTelemetry]
+  );
+
+  // Result Screen Actions
+  const handleDoubleRewardAd = useCallback(() => {
+    if (!activeResult || activeResult.outcome !== 'win' || activeResult.doubledClaimed) return;
+    const bonusCoins = activeResult.coinsEarned;
+    const bonusFlames = activeResult.flamesEarned;
+    openAdScreen(
+      {
+        placement: 'rewarded_double_coins',
+        format: 'rewarded',
+        rewardTitle: `2× Victory Bonus (+${bonusCoins} Coins & +${bonusFlames} Flames)`,
+        rewardSubtitle: 'Watch this short sponsor break to double your level rewards.',
+        levelId: activeResult.level.id,
+        onComplete: () => {
+          setProfile((prev) => ({
+            ...prev,
+            coins: prev.coins + bonusCoins,
+            liveOpsFlames: prev.liveOpsFlames + bonusFlames,
+          }));
+          setActiveResult((prev) => (prev ? { ...prev, doubledClaimed: true } : prev));
+          soundEngine.playCoin();
+        },
+      },
+      'RESULT',
+      'RESULT'
+    );
+  }, [activeResult, openAdScreen]);
+
+  const handleNextLevelFromResult = useCallback(() => {
+    let resolvedNext = nextLevelObj;
+    if (!resolvedNext) {
+      // Automatically generate the next 10-level Endless Rising Kiln chapter when completing the last available level!
+      const mainLevels = levels.filter((l) => !l.isCustom);
+      const maxId = mainLevels.length > 0 ? Math.max(...mainLevels.map((l) => l.id)) : 158;
+      const newBatch = generateNextChapterLevels(maxId, 10);
+      setLevels((prev) => {
+        const customs = prev.filter((l) => l.isCustom);
+        const mains = prev.filter((l) => !l.isCustom);
+        return [...mains, ...newBatch, ...customs];
+      });
+      resolvedNext = newBatch[0];
+    }
+
+    const shouldShowInterstitial =
+      adConfig.enabled && profile.levelsPlayedSinceAd >= adConfig.interstitialEveryNLevels;
+
+    if (shouldShowInterstitial) {
+      setProfile((prev) => ({ ...prev, levelsPlayedSinceAd: 0 }));
+      openAdScreen(
+        {
+          placement: 'interstitial_transition',
+          format: 'interstitial',
+          rewardTitle: `Up Next: Level ${resolvedNext.id} · ${resolvedNext.name}`,
+          rewardSubtitle: 'Short break supporting free open-access play across all arenas.',
+          levelId: activeLevel.id,
+          onComplete: () => {
+            setActiveLevelId(resolvedNext!.id);
+            setActiveResult(null);
+            setResumeSnapshot(null);
+            setGameSessionKey((k) => k + 1);
+          },
+          onDismiss: () => {
+            setActiveLevelId(resolvedNext!.id);
+            setActiveResult(null);
+            setResumeSnapshot(null);
+            setGameSessionKey((k) => k + 1);
+          },
+        },
+        'GAME',
+        'GAME'
+      );
+    } else {
+      launchFreshLevel(resolvedNext.id);
+    }
+  }, [
+    activeLevel.id,
+    adConfig.enabled,
+    adConfig.interstitialEveryNLevels,
+    launchFreshLevel,
+    levels,
+    nextLevelObj,
+    openAdScreen,
+    profile.levelsPlayedSinceAd,
+  ]);
+
+  const handleRescueWithAd = useCallback(() => {
+    if (!activeResult?.snapshot) return;
+    const snap = activeResult.snapshot;
+    openAdScreen(
+      {
+        placement: 'rewarded_extra_moves',
+        format: 'rewarded',
+        rewardTitle: '+3 Extra Moves & Keep Your Streak',
+        rewardSubtitle: 'Watch this short ad to jump right back into your current board.',
+        levelId: snap.levelId,
+        onComplete: () => {
+          setProfile((prev) => ({
+            ...prev,
+            hearts: Math.min(prev.maxHearts, prev.hearts + 1),
+          }));
+          setResumeSnapshot({
+            ...snap,
+            movesLeft: 3,
+            attemptStats: {
+              ...snap.attemptStats,
+              adContinued: true,
+            },
+          });
+          setActiveResult(null);
+          setGameSessionKey((k) => k + 1);
+          soundEngine.playWin();
+        },
+      },
+      'RESULT',
+      'GAME'
+    );
+  }, [activeResult, openAdScreen]);
+
+  const handleRescueWithGems = useCallback(() => {
+    if (!activeResult?.snapshot) return;
+    if (profile.gems < economy.extraMovesCostGems) {
+      soundEngine.playInvalid();
+      return;
+    }
+    const snap = activeResult.snapshot;
+    setProfile((prev) => ({
+      ...prev,
+      gems: prev.gems - economy.extraMovesCostGems,
+      hearts: Math.min(prev.maxHearts, prev.hearts + 1),
+    }));
+    setResumeSnapshot({
+      ...snap,
+      movesLeft: 5,
+      attemptStats: {
+        ...snap.attemptStats,
+        gemsSpent: snap.attemptStats.gemsSpent + economy.extraMovesCostGems,
+      },
+    });
+    setActiveResult(null);
+    setGameSessionKey((k) => k + 1);
+    soundEngine.playCoin();
+    setWorkspace('GAME');
+  }, [activeResult, economy.extraMovesCostGems, profile.gems]);
+
+  const handleAcceptLossAndRetry = useCallback(() => {
+    if (activeResult) {
+      commitOutOfMovesLoss(activeResult);
+    }
+    launchFreshLevel(activeLevel.id);
+  }, [activeLevel.id, activeResult, commitOutOfMovesLoss, launchFreshLevel]);
+
+  const handleNavigateFromResult = useCallback(
+    (target: AppWorkspace) => {
+      if (activeResult && activeResult.outcome === 'out_of_moves') {
+        commitOutOfMovesLoss(activeResult);
+      }
+      setActiveResult(null);
+      setWorkspace(target);
+    },
+    [activeResult, commitOutOfMovesLoss]
+  );
+
+  // Studio / Config Handlers
+  const handleUpdateLevel = useCallback((levelId: number, patch: Partial<LevelConfig>) => {
+    setLevels((prev) => prev.map((l) => (l.id === levelId ? { ...l, ...patch } : l)));
+  }, []);
+
+  const handleResetLevels = useCallback(() => {
+    setLevels(DEFAULT_LEVELS);
+    setActiveLevelId(1);
+  }, []);
+
+  const handleUpdateEconomy = useCallback((patch: Partial<EconomyConfig>) => {
+    setEconomy((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleResetEconomy = useCallback(() => {
+    setEconomy(DEFAULT_ECONOMY);
+  }, []);
+
+  const handleUpdateAdConfig = useCallback((patch: Partial<AdConfig>) => {
+    setAdConfig((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const handleResetAdConfig = useCallback(() => {
+    setAdConfig(DEFAULT_AD_CONFIG);
+  }, []);
+
+  const handleSaveAndPlayCustomLevel = useCallback(
+    (customLevel: LevelConfig) => {
+      setLevels((prev) => {
+        const withoutOldCustom = prev.filter((l) => l.id !== customLevel.id);
+        return [...withoutOldCustom, customLevel];
+      });
+      launchFreshLevel(customLevel.id);
+    },
+    [launchFreshLevel]
+  );
+
   const handleBuyOffer = useCallback(
     (offer: ShopOffer): { ok: boolean; message: string } => {
       if (offer.costType === 'coins' && profile.coins < offer.costAmount) {
         soundEngine.playInvalid();
-        return { ok: false, message: `Không đủ Xu (cần ${offer.costAmount} Xu).` };
+        return { ok: false, message: `Not enough Coins (needs ${offer.costAmount}).` };
       }
       if (offer.costType === 'gems' && profile.gems < offer.costAmount) {
         soundEngine.playInvalid();
-        return { ok: false, message: `Không đủ Ngọc (cần ${offer.costAmount} Ngọc).` };
+        return { ok: false, message: `Not enough Gems (needs ${offer.costAmount}).` };
       }
 
       soundEngine.playCoin();
@@ -232,10 +514,12 @@ export default function App() {
         boosters: {
           hammer: prev.boosters.hammer + (offer.grants.hammer ?? 0),
           shuffle: prev.boosters.shuffle + (offer.grants.shuffle ?? 0),
+          crossBeam: prev.boosters.crossBeam + (offer.grants.crossBeam ?? 0),
+          colorNova: prev.boosters.colorNova + (offer.grants.colorNova ?? 0),
         },
       }));
 
-      return { ok: true, message: `Đã nhận thành công: ${offer.name}!` };
+      return { ok: true, message: `Unlocked ${offer.name}!` };
     },
     [profile.coins, profile.gems]
   );
@@ -245,7 +529,10 @@ export default function App() {
     if (!milestone) return;
     soundEngine.playWin();
     setProfile((prev) => {
-      if (prev.claimedMilestones.includes(milestoneId) || prev.liveOpsFlames < milestone.flamesRequired) {
+      if (
+        prev.claimedMilestones.includes(milestoneId) ||
+        prev.liveOpsFlames < milestone.flamesRequired
+      ) {
         return prev;
       }
       return {
@@ -254,16 +541,23 @@ export default function App() {
         coins: prev.coins + (milestone.rewardType === 'coins' ? milestone.amount : 0),
         gems: prev.gems + (milestone.rewardType === 'gems' ? milestone.amount : 0),
         boosters: {
-          hammer: prev.boosters.hammer + (milestone.rewardType === 'hammer' ? milestone.amount : 0),
-          shuffle: prev.boosters.shuffle + (milestone.rewardType === 'shuffle' ? milestone.amount : 0),
+          hammer:
+            prev.boosters.hammer + (milestone.rewardType === 'hammer' ? milestone.amount : 0),
+          shuffle:
+            prev.boosters.shuffle + (milestone.rewardType === 'shuffle' ? milestone.amount : 0),
+          crossBeam:
+            prev.boosters.crossBeam +
+            (milestone.rewardType === 'crossBeam' ? milestone.amount : 0),
+          colorNova:
+            prev.boosters.colorNova +
+            (milestone.rewardType === 'colorNova' ? milestone.amount : 0),
         },
       };
     });
   }, []);
 
   const handleClaimChapterChest = useCallback((chapterId: number) => {
-    const ch = CHAPTERS.find((c) => c.id === chapterId);
-    if (!ch) return;
+    const ch = getChapterMeta(chapterId);
     soundEngine.playWin();
     setProfile((prev) => {
       if (prev.claimedChapterChests.includes(chapterId)) return prev;
@@ -293,11 +587,12 @@ export default function App() {
 
   const handleSpinWheel = useCallback((usedAd: boolean): { label: string } => {
     const prizes = [
-      { label: '+180 Xu Vàng', coins: 180 },
-      { label: '+15 Ngọc Mặt Trời', gems: 15 },
-      { label: '+2 Búa Phá Gốm', hammer: 2 },
-      { label: '+2 Xáo Bàn Cờ', shuffle: 2 },
-      { label: '+320 Xu & +1 Búa', coins: 320, hammer: 1 },
+      { label: '+180 Coins', coins: 180 },
+      { label: '+15 Sun Gems', gems: 15 },
+      { label: '+2 Kiln Hammers', hammer: 2 },
+      { label: '+1 Cross Beam', crossBeam: 1 },
+      { label: '+1 Color Nova', colorNova: 1 },
+      { label: '+280 Coins & +1 Shuffle', coins: 280, shuffle: 1 },
     ];
     const picked = prizes[Math.floor(Math.random() * prizes.length)];
     soundEngine.playWin();
@@ -309,72 +604,80 @@ export default function App() {
       boosters: {
         hammer: prev.boosters.hammer + (picked.hammer ?? 0),
         shuffle: prev.boosters.shuffle + (picked.shuffle ?? 0),
+        crossBeam: prev.boosters.crossBeam + (picked.crossBeam ?? 0),
+        colorNova: prev.boosters.colorNova + (picked.colorNova ?? 0),
       },
     }));
     return { label: picked.label };
   }, []);
 
-  const handleRecordTelemetry = useCallback((entry: TelemetryEntry) => {
-    setTelemetry((prev) => [entry, ...prev].slice(0, 80));
-  }, []);
-
   return (
     <>
-      {workspace === 'TITLE' && (
-        <TitleScreen
+      {/* 1. START SCREEN */}
+      {workspace === 'START' && (
+        <StartScreen
           profile={profile}
           levels={levels}
+          adConfig={adConfig}
           onStartPlay={handleStartPlay}
           onNavigate={setWorkspace}
           onToggleSound={handleToggleSound}
         />
       )}
 
-      {workspace === 'MAP' && (
+      {/* 2. LEVEL SELECT SCREEN */}
+      {workspace === 'LEVELS' && (
         <>
-          <WorldMapView
+          <LevelScreen
             levels={levels}
             profile={profile}
             adConfig={adConfig}
-            onSelectLevel={(id) => {
-              setActiveLevelId(id);
-              setWorkspace('PLAY');
-            }}
+            onSelectLevel={launchFreshLevel}
+            onGenerateMoreLevels={handleGenerateMoreLevels}
             onClaimChapterChest={handleClaimChapterChest}
             onClaimQuest={handleClaimQuest}
             onSpinWheel={handleSpinWheel}
             onTriggerAdSpin={() =>
-              handleTriggerAd({
-                placement: 'rewarded_lucky_wheel',
-                format: 'rewarded',
-                rewardTitle: 'Quay Vòng Quay Lò Gốm Miễn Phí',
-                rewardSubtitle: 'Xem trọn quảng cáo Web để quay nhận ngay Xu, Ngọc hoặc Booster.',
-                levelId: activeLevelId,
-                onComplete: () => {
-                  handleSpinWheel(true);
+              openAdScreen(
+                {
+                  placement: 'rewarded_lucky_wheel',
+                  format: 'rewarded',
+                  rewardTitle: 'Free Lucky Wheel Spin',
+                  rewardSubtitle: 'Watch this short ad to win Coins, Sun Gems, Cross Beams, or Color Novas.',
+                  levelId: activeLevelId,
+                  onComplete: () => {
+                    handleSpinWheel(true);
+                  },
                 },
-              })
+                'LEVELS',
+                'LEVELS'
+              )
             }
             onTriggerAdHeartRefill={() =>
-              handleTriggerAd({
-                placement: 'rewarded_heart_refill',
-                format: 'rewarded',
-                rewardTitle: 'Hồi +2 Tim Lò Lửa Miễn Phí',
-                rewardSubtitle: 'Xem trọn quảng cáo Web để tiếp tục chuỗi 108 vòng chơi.',
-                levelId: activeLevelId,
-                onComplete: () => {
-                  setProfile((prev) => ({
-                    ...prev,
-                    hearts: Math.min(prev.maxHearts, prev.hearts + 2),
-                  }));
-                  soundEngine.playCoin();
+              openAdScreen(
+                {
+                  placement: 'rewarded_heart_refill',
+                  format: 'rewarded',
+                  rewardTitle: '+2 Free Hearts',
+                  rewardSubtitle: 'Watch this short ad to top up your hearts and keep playing.',
+                  levelId: activeLevelId,
+                  onComplete: () => {
+                    setProfile((prev) => ({
+                      ...prev,
+                      hearts: Math.min(prev.maxHearts, prev.hearts + 2),
+                    }));
+                    soundEngine.playCoin();
+                  },
                 },
-              })
+                'LEVELS',
+                'LEVELS'
+              )
             }
             onBannerClick={handleBannerClick}
             onToggleSandboxUnlock={() =>
               setProfile((prev) => ({ ...prev, unlockAllSandbox: !prev.unlockAllSandbox }))
             }
+            onToggleSound={handleToggleSound}
             onOpenShop={() => setMapShopOpen(true)}
             onOpenLiveOps={() => setMapLiveOpsOpen(true)}
             onNavigate={setWorkspace}
@@ -396,16 +699,72 @@ export default function App() {
         </>
       )}
 
+      {/* 3. GAME SCREEN */}
+      {workspace === 'GAME' && (
+        <GameScreen
+          key={`${activeLevel.id}_${gameSessionKey}`}
+          activeLevel={activeLevel}
+          resumeSnapshot={resumeSnapshot}
+          economy={economy}
+          adConfig={adConfig}
+          profile={profile}
+          onConsumeResumeSnapshot={() => setResumeSnapshot(null)}
+          onPreserveSnapshot={(snap) => setResumeSnapshot(snap)}
+          onFinishLevel={handleFinishLevel}
+          onNavigate={setWorkspace}
+          onToggleSound={handleToggleSound}
+          onUpdateProfile={setProfile}
+          onBuyOffer={handleBuyOffer}
+          onClaimMilestone={handleClaimMilestone}
+          onRecordTelemetry={handleRecordTelemetry}
+          onTriggerAd={(req) => openAdScreen(req, 'GAME', 'GAME')}
+          onBannerClick={handleBannerClick}
+        />
+      )}
+
+      {/* 4. RESULT SCREEN */}
+      {workspace === 'RESULT' && activeResult && (
+        <ResultScreen
+          result={activeResult}
+          profile={profile}
+          economy={economy}
+          adConfig={adConfig}
+          hasNextLevel={Boolean(nextLevelObj)}
+          onDoubleRewardAd={handleDoubleRewardAd}
+          onNextLevel={handleNextLevelFromResult}
+          onReplayLevel={() => launchFreshLevel(activeResult.level.id)}
+          onRescueWithAd={handleRescueWithAd}
+          onRescueWithGems={handleRescueWithGems}
+          onAcceptLossAndRetry={handleAcceptLossAndRetry}
+          onNavigate={handleNavigateFromResult}
+        />
+      )}
+
+      {/* 5. CLEAR AD SCREEN */}
+      {workspace === 'AD' && activeAdRequest && (
+        <AdScreen request={activeAdRequest} adConfig={adConfig} />
+      )}
+
+      {/* 6. INSTALL APP SCREEN */}
+      {workspace === 'INSTALL' && (
+        <InstallScreen
+          adConfig={adConfig}
+          onNavigate={setWorkspace}
+          onStartPlay={() => handleStartPlay()}
+        />
+      )}
+
+      {/* 7. CREDIT SCREEN (with Privacy, Terms & Optional Creator Tools) */}
+      {workspace === 'CREDITS' && <CreditsScreen adConfig={adConfig} onNavigate={setWorkspace} />}
+
+      {/* OPTIONAL CREATOR & PUBLISHER TOOLS (accessible from Credits Screen) */}
       {workspace === 'PRESENTATION' && (
         <PresentationDeck
           levels={levels}
           economy={economy}
           telemetry={telemetry}
           onNavigate={setWorkspace}
-          onJumpToLevel={(id) => {
-            setActiveLevelId(id);
-            setWorkspace('PLAY');
-          }}
+          onJumpToLevel={launchFreshLevel}
         />
       )}
 
@@ -423,40 +782,14 @@ export default function App() {
           onUpdateAdConfig={handleUpdateAdConfig}
           onResetAdConfig={handleResetAdConfig}
           onClearAdLogs={() => setAdLogs([])}
-          onTriggerAd={handleTriggerAd}
+          onTriggerAd={(req) => openAdScreen(req, 'BALANCING', 'BALANCING')}
           onSaveAndPlayCustomLevel={handleSaveAndPlayCustomLevel}
-          onPlayLevel={(id) => {
-            setActiveLevelId(id);
-            setWorkspace('PLAY');
-          }}
+          onPlayLevel={launchFreshLevel}
           onClearTelemetry={() => setTelemetry([])}
           onNavigate={setWorkspace}
         />
       )}
 
-      {workspace === 'PLAY' && (
-        <PlayableGame
-          levels={levels}
-          activeLevel={activeLevel}
-          economy={economy}
-          adConfig={adConfig}
-          profile={profile}
-          onSelectLevel={setActiveLevelId}
-          onNavigate={setWorkspace}
-          onToggleSound={handleToggleSound}
-          onUpdateProfile={setProfile}
-          onBuyOffer={handleBuyOffer}
-          onClaimMilestone={handleClaimMilestone}
-          onRecordTelemetry={handleRecordTelemetry}
-          onTriggerAd={handleTriggerAd}
-          onBannerClick={handleBannerClick}
-        />
-      )}
-
-      {/* Global Web AdBreak Player Modal & Offline Indicator */}
-      {activeAdRequest && (
-        <WebAdPlayerModal request={activeAdRequest} adConfig={adConfig} />
-      )}
       <OfflineIndicator />
     </>
   );
