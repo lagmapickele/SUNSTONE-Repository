@@ -8,6 +8,7 @@ import {
   Hammer,
   Heart,
   Lightbulb,
+  Music,
   RotateCcw,
   ShoppingBag,
   Shuffle,
@@ -18,6 +19,12 @@ import {
   Zap,
 } from 'lucide-react';
 import { LIVEOPS_MILESTONES, TILE_META } from '../data/defaultConfig';
+import {
+  BOARD_THEMES,
+  getHolidayEventById,
+  GREATER_AD_POWERUPS,
+  TILE_SKINS,
+} from '../data/holidayEvents';
 import {
   applyColorNovaBooster,
   applyCrossBeamBooster,
@@ -35,13 +42,18 @@ import {
   AdConfig,
   AppWorkspace,
   BoardCell,
+  BoardThemeId,
   EconomyConfig,
   GameResultPayload,
+  GreaterAdRewardOption,
+  HolidayEventId,
   LevelConfig,
   PlayerProfile,
   ShopOffer,
   SpecialType,
   TelemetryEntry,
+  TileSkinId,
+  TrophyId,
 } from '../types/game';
 import { soundEngine } from '../utils/soundEngine';
 import { LiveOpsModal, ShopModal } from './ShopAndLiveOpsModals';
@@ -65,6 +77,27 @@ interface FloatingText {
   subtext?: string;
 }
 
+interface SparkParticle {
+  id: number;
+  tx: number;
+  ty: number;
+  rot: number;
+  size: number;
+  colorHex: string;
+}
+
+interface BoardBurstFx {
+  id: number;
+  xPct: number;
+  yPct: number;
+  colorHex: string;
+  hasShockwave?: boolean;
+  laserH?: boolean;
+  laserV?: boolean;
+  novaSweep?: boolean;
+  sparks: SparkParticle[];
+}
+
 interface GameScreenProps {
   activeLevel: LevelConfig;
   resumeSnapshot: ActiveGameSnapshot | null;
@@ -76,9 +109,16 @@ interface GameScreenProps {
   onFinishLevel: (result: GameResultPayload) => void;
   onNavigate: (workspace: AppWorkspace) => void;
   onToggleSound: () => void;
+  onOpenAudioTheme: () => void;
   onUpdateProfile: (updater: (prev: PlayerProfile) => PlayerProfile) => void;
   onBuyOffer: (offer: ShopOffer) => { ok: boolean; message: string };
+  onEquipTheme: (themeId: BoardThemeId) => void;
+  onEquipTileSkin: (skinId: TileSkinId) => void;
+  onEquipTrophy: (trophyId: TrophyId | null) => void;
   onClaimMilestone: (milestoneId: string) => void;
+  onClaimHolidayMilestone: (eventId: HolidayEventId, milestoneId: string) => void;
+  onSelectHolidayEvent: (eventId: HolidayEventId) => void;
+  onWatchGreaterPowerUpAd: (option: GreaterAdRewardOption) => void;
   onRecordTelemetry: (entry: TelemetryEntry) => void;
   onTriggerAd: (req: ActiveAdRequest) => void;
   onBannerClick: (levelId: number) => void;
@@ -95,9 +135,16 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   onFinishLevel,
   onNavigate,
   onToggleSound,
+  onOpenAudioTheme,
   onUpdateProfile,
   onBuyOffer,
+  onEquipTheme,
+  onEquipTileSkin,
+  onEquipTrophy,
   onClaimMilestone,
+  onClaimHolidayMilestone,
+  onSelectHolidayEvent,
+  onWatchGreaterPowerUpAd,
   onRecordTelemetry,
   onTriggerAd,
   onBannerClick,
@@ -143,6 +190,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const [activePowerUp, setActivePowerUp] = useState<ActivePowerUp>('none');
   const [isShaking, setIsShaking] = useState<boolean>(false);
   const [floatingTexts, setFloatingTexts] = useState<FloatingText[]>([]);
+  const [burstFx, setBurstFx] = useState<BoardBurstFx[]>([]);
   const [statusNotice, setStatusNotice] = useState<string | null>(() => {
     if (resumeSnapshot && resumeSnapshot.levelId === activeLevel.id) {
       return 'Board restored — keep going!';
@@ -155,7 +203,12 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   });
   const [showShop, setShowShop] = useState<boolean>(false);
   const [showLiveOps, setShowLiveOps] = useState<boolean>(false);
+  const [showAdVault, setShowAdVault] = useState<boolean>(false);
   const [boardImgFailed, setBoardImgFailed] = useState<boolean>(false);
+
+  const equippedThemeMeta = BOARD_THEMES[profile.equippedTheme] ?? BOARD_THEMES.basalt_hearth;
+  const equippedSkinMeta = TILE_SKINS[profile.equippedTileSkin] ?? TILE_SKINS.classic_glaze;
+  const activeHoliday = getHolidayEventById(profile.activeHolidayEventId);
 
   useEffect(() => {
     if (resumeSnapshot && resumeSnapshot.levelId === activeLevel.id) {
@@ -197,6 +250,63 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       setFloatingTexts((prev) => prev.filter((item) => item.id !== id));
     }, 900);
   }, []);
+
+  const spawnBoardFx = useCallback(
+    (
+      r: number,
+      c: number,
+      opts: {
+        colorHex?: string;
+        sparkCount?: number;
+        spreadPx?: number;
+        hasShockwave?: boolean;
+        laserH?: boolean;
+        laserV?: boolean;
+        novaSweep?: boolean;
+      }
+    ) => {
+      const id = Date.now() + Math.random();
+      const gridSize = activeLevel.gridSize;
+      const xPct = ((c + 0.5) / gridSize) * 100;
+      const yPct = ((r + 0.5) / gridSize) * 100;
+      const colorHex = opts.colorHex ?? '#FBBF24';
+      const count = opts.sparkCount ?? 8;
+      const spread = opts.spreadPx ?? 72;
+
+      const sparks: SparkParticle[] = Array.from({ length: count }, (_, idx) => {
+        const angle = (Math.PI * 2 * idx) / count + (Math.random() - 0.5) * 0.45;
+        const dist = spread * (0.55 + Math.random() * 0.65);
+        return {
+          id: idx,
+          tx: Math.round(Math.cos(angle) * dist),
+          ty: Math.round(Math.sin(angle) * dist),
+          rot: Math.round((Math.random() - 0.5) * 260),
+          size: idx % 3 === 0 ? 7 : 5,
+          colorHex: idx % 4 === 0 ? '#FEF3C7' : colorHex,
+        };
+      });
+
+      setBurstFx((prev) => [
+        ...prev.slice(-4),
+        {
+          id,
+          xPct,
+          yPct,
+          colorHex,
+          hasShockwave: opts.hasShockwave,
+          laserH: opts.laserH,
+          laserV: opts.laserV,
+          novaSweep: opts.novaSweep,
+          sparks,
+        },
+      ]);
+
+      setTimeout(() => {
+        setBurstFx((prev) => prev.filter((item) => item.id !== id));
+      }, 520);
+    },
+    [activeLevel.gridSize]
+  );
 
   const hoveredClusterInfo = useMemo(() => {
     if (!hoveredCoord || activePowerUp !== 'none') {
@@ -258,10 +368,22 @@ export const GameScreen: React.FC<GameScreenProps> = ({
           const nextLosses = { ...prev.consecutiveLossesOnLevel };
           delete nextLosses[activeLevel.id];
 
+          const evId = prev.activeHolidayEventId;
+          const holidayBonus =
+            evId === 'midsummer_solar' && nextStreak >= 2
+              ? Math.round(flamesEarned * 1.5)
+              : evId === 'spring_blossom' && stars === 3
+              ? flamesEarned + 15
+              : flamesEarned;
+
           return {
             ...prev,
             coins: prev.coins + coinsEarned,
             liveOpsFlames: prev.liveOpsFlames + flamesEarned,
+            holidayTokens: {
+              ...prev.holidayTokens,
+              [evId]: (prev.holidayTokens?.[evId] ?? 0) + holidayBonus,
+            },
             winStreak: nextStreak,
             bestWinStreak: Math.max(prev.bestWinStreak, nextStreak),
             levelsPlayedSinceAd: prev.levelsPlayedSinceAd + 1,
@@ -388,10 +510,44 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         return;
       }
 
+      const targetCell = board[r]?.[c];
+      const fxHex = targetCell?.color ? TILE_META[targetCell.color].accentHex : '#FBBF24';
+
       soundEngine.playBlast(activePowerUp === 'hammer' ? 1 : 2);
       if (activePowerUp !== 'hammer') {
         setIsShaking(true);
-        setTimeout(() => setIsShaking(false), 240);
+        setTimeout(() => setIsShaking(false), 260);
+      }
+
+      if (res.clearedCoords.length > 0) {
+        setBlastCoords(new Set(res.clearedCoords.map(([br, bc]) => `${br},${bc}`)));
+        setTimeout(() => setBlastCoords(new Set()), 280);
+      }
+
+      if (activePowerUp === 'hammer') {
+        spawnBoardFx(r, c, {
+          colorHex: fxHex,
+          sparkCount: 10,
+          spreadPx: 68,
+          hasShockwave: true,
+        });
+      } else if (activePowerUp === 'crossBeam') {
+        spawnBoardFx(r, c, {
+          colorHex: '#FBBF24',
+          sparkCount: 16,
+          spreadPx: 96,
+          hasShockwave: true,
+          laserH: true,
+          laserV: true,
+        });
+      } else {
+        spawnBoardFx(r, c, {
+          colorHex: fxHex,
+          sparkCount: 18,
+          spreadPx: 112,
+          hasShockwave: true,
+          novaSweep: true,
+        });
       }
 
       const usedPowerUp = activePowerUp;
@@ -441,6 +597,8 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     }
 
     // Standard Move
+    const clickedCell = board[r]?.[c];
+    const clickedHex = clickedCell?.color ? TILE_META[clickedCell.color].accentHex : '#FBBF24';
     const res = executeMove(board, r, c, activeLevel.colorCount);
     if (!res.valid) {
       soundEngine.playInvalid();
@@ -450,7 +608,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     if (res.chainsTriggered > 0 || res.kegsDisarmed > 0) {
       soundEngine.playBlast(Math.max(1, res.chainsTriggered + res.kegsDisarmed));
       setIsShaking(true);
-      setTimeout(() => setIsShaking(false), 240);
+      setTimeout(() => setIsShaking(false), 260);
     } else if (res.forgedSpecial !== 'none') {
       soundEngine.playForge();
     } else {
@@ -462,8 +620,23 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
     if (res.clearedCoords.length >= 5 || res.chainsTriggered > 0 || res.kegsDisarmed > 0) {
       setBlastCoords(new Set(res.clearedCoords.map(([br, bc]) => `${br},${bc}`)));
-      setTimeout(() => setBlastCoords(new Set()), 200);
+      setTimeout(() => setBlastCoords(new Set()), 280);
     }
+
+    const isBigEvent =
+      res.chainsTriggered > 0 ||
+      res.kegsDisarmed > 0 ||
+      res.forgedSpecial !== 'none' ||
+      clickedCell?.special !== 'none';
+    spawnBoardFx(r, c, {
+      colorHex: clickedHex,
+      sparkCount: Math.min(16, Math.max(6, res.clearedCoords.length + (isBigEvent ? 4 : 0))),
+      spreadPx: isBigEvent ? 94 : 62,
+      hasShockwave: isBigEvent || res.clearedCoords.length >= 5,
+      laserH: clickedCell?.special === 'line_h' || res.forgedSpecial === 'line_h',
+      laserV: clickedCell?.special === 'line_v' || res.forgedSpecial === 'line_v',
+      novaSweep: clickedCell?.special === 'prism' || res.forgedSpecial === 'prism',
+    });
 
     const nextMoves = Math.max(0, movesLeft - 1 - res.kegsExpiredPenalty);
     const nextScore = score + res.points;
@@ -486,15 +659,28 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       Math.max(1, Math.floor((res.clearedCoords.length * economy.liveOpsFlamePerPop) / 2)) +
       res.kegsDisarmed * 3 +
       res.ashCleared * 2;
-    onUpdateProfile((prev) => ({
-      ...prev,
-      liveOpsFlames: prev.liveOpsFlames + flamesGain,
-      questProgress: {
-        ...prev.questProgress,
-        tiles_popped: prev.questProgress.tiles_popped + res.clearedCoords.length,
-        specials_forged: prev.questProgress.specials_forged + (res.forgedSpecial !== 'none' ? 1 : 0),
-      },
-    }));
+    onUpdateProfile((prev) => {
+      const evId = prev.activeHolidayEventId;
+      const holidayTokenGain =
+        flamesGain +
+        (evId === 'winter_frostfire' ? (res.kegsDisarmed + res.ashCleared) * 2 : 0) +
+        (evId === 'lunar_lantern' && res.forgedSpecial !== 'none' ? 4 : 0);
+
+      return {
+        ...prev,
+        liveOpsFlames: prev.liveOpsFlames + flamesGain,
+        holidayTokens: {
+          ...prev.holidayTokens,
+          [evId]: (prev.holidayTokens?.[evId] ?? 0) + holidayTokenGain,
+        },
+        questProgress: {
+          ...prev.questProgress,
+          tiles_popped: prev.questProgress.tiles_popped + res.clearedCoords.length,
+          specials_forged:
+            prev.questProgress.specials_forged + (res.forgedSpecial !== 'none' ? 1 : 0),
+        },
+      };
+    });
 
     const specialLabel =
       res.kegsExpiredPenalty > 0
@@ -526,7 +712,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     evaluateEndState(res.board, nextProgress, nextMoves, nextScore, nextStats);
   };
 
-  const triggerFreePowerUpAd = () => {
+  const triggerGreaterPowerUpChoice = (option: GreaterAdRewardOption) => {
     const currentSnapshot: ActiveGameSnapshot = {
       levelId: activeLevel.id,
       board,
@@ -536,24 +722,32 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       attemptStats,
     };
     onPreserveSnapshot(currentSnapshot);
+    setShowAdVault(false);
     onTriggerAd({
       placement: 'rewarded_free_booster',
       format: 'rewarded',
-      rewardTitle: '+1 Free Cross Beam & +1 Hammer',
-      rewardSubtitle: 'Finish watching this short ad to unlock tactical power-ups for your current board.',
+      rewardTitle: `${option.title} Unlocked`,
+      rewardSubtitle: option.subtitle,
       levelId: activeLevel.id,
       onComplete: () => {
         onUpdateProfile((prev) => ({
           ...prev,
+          coins: prev.coins + (option.grants.coins ?? 0),
+          gems: prev.gems + (option.grants.gems ?? 0),
           boosters: {
-            ...prev.boosters,
-            hammer: prev.boosters.hammer + 1,
-            crossBeam: prev.boosters.crossBeam + 1,
+            hammer: prev.boosters.hammer + (option.grants.hammer ?? 0),
+            shuffle: prev.boosters.shuffle + (option.grants.shuffle ?? 0),
+            crossBeam: prev.boosters.crossBeam + (option.grants.crossBeam ?? 0),
+            colorNova: prev.boosters.colorNova + (option.grants.colorNova ?? 0),
           },
         }));
-        soundEngine.playCoin();
+        soundEngine.playWin();
       },
     });
+  };
+
+  const triggerFreePowerUpAd = () => {
+    triggerGreaterPowerUpChoice(GREATER_AD_POWERUPS[0]);
   };
 
   const activateOrBuyPowerUp = (
@@ -588,6 +782,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
   const handleUseShuffle = () => {
     setActivePowerUp('none');
+    const center = Math.floor(activeLevel.gridSize / 2);
     if (profile.boosters.shuffle > 0) {
       onUpdateProfile((prev) => ({
         ...prev,
@@ -595,6 +790,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
       }));
       setBoard((prev) => shuffleBoard(prev, activeLevel.colorCount));
       setAttemptStats((s) => ({ ...s, boostersUsed: s.boostersUsed + 1 }));
+      spawnBoardFx(center, center, { colorHex: '#FBBF24', sparkCount: 14, spreadPx: 96, novaSweep: true });
       soundEngine.playForge();
       setStatusNotice('Board shuffled!');
     } else if (profile.coins >= economy.shuffleCostCoins) {
@@ -608,6 +804,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         boostersUsed: s.boostersUsed + 1,
         coinsSpent: s.coinsSpent + economy.shuffleCostCoins,
       }));
+      spawnBoardFx(center, center, { colorHex: '#FBBF24', sparkCount: 14, spreadPx: 96, novaSweep: true });
       soundEngine.playCoin();
       setStatusNotice(`Board shuffled (-${economy.shuffleCostCoins} Coins).`);
     } else {
@@ -643,9 +840,15 @@ export const GameScreen: React.FC<GameScreenProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeLevel, handleHint, activePowerUp, onNavigate, resetLevel, showLiveOps, showShop]);
 
-  const unclaimedMilestones = LIVEOPS_MILESTONES.filter(
-    (m) => profile.liveOpsFlames >= m.flamesRequired && !profile.claimedMilestones.includes(m.id)
-  ).length;
+  const unclaimedMilestones =
+    LIVEOPS_MILESTONES.filter(
+      (m) => profile.liveOpsFlames >= m.flamesRequired && !profile.claimedMilestones.includes(m.id)
+    ).length +
+    activeHoliday.milestones.filter(
+      (m) =>
+        (profile.holidayTokens[activeHoliday.id] ?? 0) >= m.tokensRequired &&
+        !profile.claimedHolidayMilestones.includes(m.id)
+    ).length;
 
   const starMax = activeLevel.starThresholds[2];
   const scorePct = Math.min(100, Math.round((score / Math.max(1, starMax)) * 100));
@@ -654,17 +857,18 @@ export const GameScreen: React.FC<GameScreenProps> = ({
   const hasAshHazard = useMemo(() => board.some((row) => row.some((c) => c.ashLocked)), [board]);
 
   return (
-    <div className="min-h-screen w-full bg-[#0D1219] text-[#F3EFE6] flex flex-col">
-      {/* Minimal Distraction-Free Game Header */}
-      <header className="w-full px-4 sm:px-6 py-3 bg-[#111721] border-b border-white/10 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
+    <div className={`min-h-[100dvh] w-full ${equippedThemeMeta.pageBgClass} text-[#F3EFE6] flex flex-col`}>
+      {/* Minimal Distraction-Free App Header (iOS / Android Safe-Area Aware) */}
+      <header className="w-full pt-safe px-4 sm:px-6 py-2.5 bg-[#111721]/95 border-b border-white/10 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => onNavigate('LEVELS')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-[#E5DEC9] hover:text-amber-300 bg-[#18202C] border border-white/10 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+            aria-label="Back to Levels"
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[44px] text-xs font-medium text-[#E5DEC9] hover:text-amber-300 bg-[#18202C] border border-white/10 rounded-xl cursor-pointer whitespace-nowrap shrink-0 touch-manipulation"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Levels</span>
+            <span className="hidden sm:inline">Levels</span>
           </button>
 
           <div className="truncate">
@@ -720,7 +924,23 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
           <button
             type="button"
-            onClick={onToggleSound}
+            onClick={() => {
+              soundEngine.unlock();
+              onOpenAudioTheme();
+            }}
+            aria-label="Relaxing Songs & Theme"
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 min-h-[40px] text-xs font-medium text-amber-300 bg-[#18202C] hover:bg-[#222D3D] border border-amber-400/25 rounded-lg cursor-pointer whitespace-nowrap"
+          >
+            <Music className="w-4 h-4" />
+            <span className="hidden sm:inline">Music</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              onToggleSound();
+            }}
             aria-label={profile.soundEnabled ? 'Mute sound' : 'Unmute sound'}
             className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center bg-[#18202C] border border-white/10 rounded-lg cursor-pointer"
           >
@@ -804,6 +1024,23 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             </div>
           </div>
 
+          {/* Mobile-Only Compact Score & Currency Strip */}
+          <div className="w-full max-w-[560px] mb-2.5 lg:hidden flex items-center justify-between gap-3 px-3.5 py-2 bg-[#141B24] border border-white/10 rounded-xl text-xs font-mono-num">
+            <span className="text-[#A8A095]">
+              Score <strong className="text-[#F7F3EA] ml-1">{score.toLocaleString()}</strong>
+            </span>
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1 text-[#F7F3EA]">
+                <Coins className="w-3.5 h-3.5 text-amber-400" />
+                {profile.coins}
+              </span>
+              <span className="inline-flex items-center gap-1 text-amber-300">
+                <Gem className="w-3.5 h-3.5 text-amber-400" />
+                {profile.gems}
+              </span>
+            </div>
+          </div>
+
           {/* Tip / Active Power-Up Targeting Bar */}
           {statusNotice && (
             <div className="w-full max-w-[560px] mb-3 px-4 py-2 text-xs text-[#E5DEC9] bg-[#161E2A] border border-white/10 rounded-xl flex items-center justify-between gap-2">
@@ -815,7 +1052,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     setActivePowerUp('none');
                     setStatusNotice(null);
                   }}
-                  className="text-amber-300 hover:text-amber-200 font-semibold whitespace-nowrap cursor-pointer"
+                  className="text-amber-300 hover:text-amber-200 font-semibold whitespace-nowrap cursor-pointer min-h-[36px] px-2"
                 >
                   Cancel
                 </button>
@@ -823,24 +1060,25 @@ export const GameScreen: React.FC<GameScreenProps> = ({
             </div>
           )}
 
-          {/* Tactile Basalt Ceramic Arena */}
+          {/* Tactile Ceramic Arena (Styled by Player's Equipped Board Theme) */}
           <div
-            className={`relative w-full max-w-[560px] aspect-square rounded-2xl p-3 sm:p-4 overflow-hidden border border-amber-400/25 shadow-2xl ${
+            className={`relative w-full max-w-[560px] aspect-square rounded-2xl p-2.5 sm:p-4 overflow-hidden border ${equippedThemeMeta.frameClass} ${
               isShaking ? 'animate-board-shake' : ''
             }`}
           >
             {!boardImgFailed ? (
               <img
                 src={BOARD_TEXTURE_SRC}
-                alt="Carved dark basalt puzzle surface"
+                alt={`${equippedThemeMeta.name} puzzle surface`}
                 referrerPolicy="no-referrer"
                 onError={() => setBoardImgFailed(true)}
                 className="absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
               />
             ) : (
-              <div className="absolute inset-0 bg-[#151A22]" />
+              <div className={`absolute inset-0 bg-gradient-to-br ${equippedThemeMeta.previewGradient}`} />
             )}
-            <div className="absolute inset-0 bg-[#0B0F16]/45 pointer-events-none" />
+            <div className={`absolute inset-0 ${equippedThemeMeta.scrimClass} pointer-events-none`} />
+            <div className={`absolute inset-0 ${equippedThemeMeta.boardTintClass} pointer-events-none`} />
 
             <div className="pointer-events-none absolute inset-x-0 top-6 z-30 flex flex-col items-center gap-1">
               {floatingTexts.map((ft) => (
@@ -900,7 +1138,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                               cell.special !== 'none' ? cell.special : ''
                             } row ${r + 1} col ${c + 1}`
                       }
-                      className={`relative rounded-xl flex items-center justify-center transition-transform duration-150 select-none cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                      className={`relative rounded-xl flex items-center justify-center transition-transform duration-150 active:scale-95 select-none touch-manipulation cursor-pointer focus-visible:outline-2 focus-visible:outline-amber-400 ${
                         cell.hasSeal
                           ? cell.sealLit
                             ? 'ring-2 ring-amber-400/80 bg-amber-400/20'
@@ -927,9 +1165,11 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                         </div>
                       ) : cell.special === 'prism' ? (
                         <div
-                          className={`w-full h-full rounded-xl bg-gradient-to-br from-[#FDE68A] via-[#F59E0B] to-[#B45309] border border-amber-100/90 text-[#12161E] flex items-center justify-center shadow-lg ${
+                          className={`w-full h-full rounded-xl bg-gradient-to-br from-[#FDE68A] via-[#F59E0B] to-[#B45309] border border-amber-100/90 text-[#12161E] flex items-center justify-center shadow-lg animate-prism-shimmer ${
                             cell.justForged ? 'animate-special-forge' : cell.isNew ? 'animate-tile-drop' : ''
-                          } ${isHoveredCluster ? 'scale-105 brightness-110' : ''}`}
+                          } ${isHoveredCluster ? 'scale-105 brightness-110' : ''} ${
+                            isBlast ? 'animate-tile-blast' : ''
+                          }`}
                         >
                           <SpecialGlyph special="prism" className="w-6 h-6 sm:w-7 sm:h-7" />
                         </div>
@@ -939,19 +1179,19 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                             cell.color ? TILE_META[cell.color].bg : 'from-slate-600 to-slate-800'
                           } border ${
                             cell.color ? TILE_META[cell.color].border : 'border-white/20'
-                          } text-white flex items-center justify-center shadow-md ${
+                          } ${equippedSkinMeta.tileOverlayClass} text-white flex items-center justify-center shadow-md ${
                             cell.justForged
                               ? 'animate-special-forge ring-2 ring-amber-300'
                               : cell.isNew
                               ? 'animate-tile-drop'
                               : ''
                           } ${
-                            isHoveredCluster ? 'scale-[1.05] brightness-115 ring-2 ring-white/80 z-10' : ''
-                          } ${isBlast ? 'brightness-150 scale-95' : ''}`}
+                            isHoveredCluster ? `scale-[1.05] brightness-115 ring-2 ${equippedSkinMeta.ringAccent} z-10` : ''
+                          } ${isBlast ? 'animate-tile-blast' : ''}`}
                         >
                           <span
                             aria-hidden="true"
-                            className="pointer-events-none absolute inset-x-1.5 top-1 h-1.5 rounded-full bg-white/20"
+                            className={`pointer-events-none absolute inset-x-1.5 top-1 h-1.5 rounded-full ${equippedSkinMeta.glossClass}`}
                           />
 
                           {cell.special !== 'none' ? (
@@ -974,6 +1214,69 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                   );
                 })
               )}
+
+              {/* Cross-Platform GPU-Composited FX Overlay (Shockwaves, Laser Sweeps, Nova Waves, Sparks) */}
+              <div className="pointer-events-none absolute inset-0 z-25 overflow-hidden">
+                {burstFx.map((fx) => (
+                  <React.Fragment key={fx.id}>
+                    {fx.novaSweep && (
+                      <div
+                        className="absolute inset-0 rounded-2xl animate-nova-sweep"
+                        style={{
+                          background: `radial-gradient(circle at ${fx.xPct}% ${fx.yPct}%, ${fx.colorHex}66 0%, rgba(251,191,36,0.28) 42%, transparent 74%)`,
+                        }}
+                      />
+                    )}
+                    {fx.hasShockwave && (
+                      <div
+                        className="animate-shockwave absolute w-24 h-24 sm:w-28 sm:h-28 rounded-full border-2"
+                        style={{
+                          left: `${fx.xPct}%`,
+                          top: `${fx.yPct}%`,
+                          borderColor: fx.colorHex,
+                          background: `radial-gradient(circle, ${fx.colorHex}40 0%, transparent 70%)`,
+                        }}
+                      />
+                    )}
+                    {fx.laserH && (
+                      <div
+                        className="animate-laser-h absolute inset-x-0 h-3 sm:h-4 rounded-full"
+                        style={{
+                          top: `${fx.yPct}%`,
+                          background: `linear-gradient(90deg, transparent 0%, ${fx.colorHex} 18%, #FEF3C7 50%, ${fx.colorHex} 82%, transparent 100%)`,
+                        }}
+                      />
+                    )}
+                    {fx.laserV && (
+                      <div
+                        className="animate-laser-v absolute inset-y-0 w-3 sm:w-4 rounded-full"
+                        style={{
+                          left: `${fx.xPct}%`,
+                          background: `linear-gradient(180deg, transparent 0%, ${fx.colorHex} 18%, #FEF3C7 50%, ${fx.colorHex} 82%, transparent 100%)`,
+                        }}
+                      />
+                    )}
+                    {fx.sparks.map((sp) => (
+                      <span
+                        key={sp.id}
+                        className="animate-spark-burst absolute rounded-full"
+                        style={
+                          {
+                            left: `${fx.xPct}%`,
+                            top: `${fx.yPct}%`,
+                            width: `${sp.size}px`,
+                            height: `${sp.size}px`,
+                            backgroundColor: sp.colorHex,
+                            '--tx': `${sp.tx}px`,
+                            '--ty': `${sp.ty}px`,
+                            '--rot': `${sp.rot}deg`,
+                          } as React.CSSProperties
+                        }
+                      />
+                    ))}
+                  </React.Fragment>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -991,7 +1294,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     'Hammer'
                   )
                 }
-                className={`min-h-[54px] px-3 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                className={`min-h-[54px] px-3 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer ${
                   activePowerUp === 'hammer'
                     ? 'bg-amber-400 text-[#12161E] border-amber-300 font-semibold'
                     : 'bg-[#141B24] hover:bg-[#1C2634] border-white/10 text-[#F3EFE6]'
@@ -1014,7 +1317,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     'Cross Beam'
                   )
                 }
-                className={`min-h-[54px] px-3 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                className={`min-h-[54px] px-3 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer ${
                   activePowerUp === 'crossBeam'
                     ? 'bg-amber-400 text-[#12161E] border-amber-300 font-semibold'
                     : 'bg-[#141B24] hover:bg-[#1C2634] border-amber-400/25 text-[#F3EFE6]'
@@ -1041,7 +1344,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
                     'Color Nova'
                   )
                 }
-                className={`min-h-[54px] px-3 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
+                className={`min-h-[54px] px-3 py-2 rounded-xl border text-xs font-medium flex flex-col items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer ${
                   activePowerUp === 'colorNova'
                     ? 'bg-amber-400 text-[#12161E] border-amber-300 font-semibold'
                     : 'bg-[#141B24] hover:bg-[#1C2634] border-amber-400/25 text-[#F3EFE6]'
@@ -1060,7 +1363,7 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               <button
                 type="button"
                 onClick={handleUseShuffle}
-                className="min-h-[54px] px-3 py-2 rounded-xl bg-[#141B24] hover:bg-[#1C2634] border border-white/10 text-xs font-medium text-[#F3EFE6] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer"
+                className="min-h-[54px] px-3 py-2 rounded-xl bg-[#141B24] hover:bg-[#1C2634] border border-white/10 text-xs font-medium text-[#F3EFE6] flex flex-col items-center justify-center gap-1 transition-all active:scale-95 cursor-pointer"
               >
                 <Shuffle className="w-4 h-4 text-amber-400" />
                 <span className="whitespace-nowrap">
@@ -1073,23 +1376,32 @@ export const GameScreen: React.FC<GameScreenProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={handleHint}
-                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#141B24] hover:bg-[#1C2634] border border-white/10 text-xs font-medium text-[#E5DEC9] cursor-pointer"
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#141B24] hover:bg-[#1C2634] border border-white/10 text-xs font-medium text-[#E5DEC9] cursor-pointer touch-manipulation"
               >
                 <Lightbulb className="w-4 h-4 text-amber-400" />
-                <span>Hint (H)</span>
+                <span>Hint</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowAdVault(true)}
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#192332] hover:bg-[#223044] border border-amber-400/35 text-xs font-semibold text-amber-300 cursor-pointer touch-manipulation"
+              >
+                <Tv className="w-4 h-4" />
+                <span className="truncate">Free Power-Ups</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => resetLevel(activeLevel)}
-                className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[#141B24] hover:bg-[#1C2634] border border-white/10 text-xs font-medium text-[#E5DEC9] cursor-pointer"
+                className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#141B24] hover:bg-[#1C2634] border border-white/10 text-xs font-medium text-[#E5DEC9] cursor-pointer touch-manipulation"
               >
                 <RotateCcw className="w-4 h-4 text-[#C8C0B4]" />
-                <span>Restart Board (R)</span>
+                <span>Restart</span>
               </button>
             </div>
           </div>
@@ -1157,11 +1469,11 @@ export const GameScreen: React.FC<GameScreenProps> = ({
 
           <button
             type="button"
-            onClick={triggerFreePowerUpAd}
-            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-[#18202C] hover:bg-[#222D3D] border border-amber-400/35 text-amber-300 rounded-xl cursor-pointer"
+            onClick={() => setShowAdVault(true)}
+            className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold bg-[#182230] hover:bg-[#223044] border border-amber-400/40 text-amber-300 rounded-xl cursor-pointer"
           >
             <Tv className="w-4 h-4" />
-            <span>Watch Ad · Cross Beam + Hammer</span>
+            <span>Watch Ad · Greater Power-Up Vault</span>
           </button>
 
           <WebRectangleAdSpace
@@ -1180,14 +1492,79 @@ export const GameScreen: React.FC<GameScreenProps> = ({
         onTriggerBonusAd={triggerFreePowerUpAd}
       />
 
+      {showAdVault && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Greater Power-Up Ad Vault"
+        >
+          <div className="w-full sm:max-w-lg bg-[#141B24] border-t sm:border border-white/12 rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 space-y-4 shadow-2xl pb-safe">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-bold text-[#F7F3EA]">
+                  Watch Ad · Greater Power-Ups
+                </h3>
+                <p className="text-xs text-[#A8A095] mt-0.5">
+                  Your exact board stays saved while you claim high-impact power-ups.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAdVault(false)}
+                aria-label="Close ad vault"
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-[#A8A095] hover:text-white rounded-xl cursor-pointer"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              {GREATER_AD_POWERUPS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => triggerGreaterPowerUpChoice(opt)}
+                  className="w-full p-4 rounded-xl bg-[#18202C] hover:bg-[#222E40] border border-amber-400/30 text-left flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                >
+                  <div>
+                    <p className="text-[11px] font-medium text-amber-300">{opt.badge}</p>
+                    <p className="text-sm font-semibold text-[#F7F3EA]">{opt.title}</p>
+                    <p className="text-xs text-[#A8A095] mt-0.5">{opt.subtitle}</p>
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold bg-amber-400 text-[#12161E] rounded-lg shrink-0">
+                    <Tv className="w-3.5 h-3.5" />
+                    <span>Watch</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {showShop && (
-        <ShopModal profile={profile} onBuyOffer={onBuyOffer} onClose={() => setShowShop(false)} />
+        <ShopModal
+          profile={profile}
+          onBuyOffer={onBuyOffer}
+          onEquipTheme={onEquipTheme}
+          onEquipTileSkin={onEquipTileSkin}
+          onEquipTrophy={onEquipTrophy}
+          onWatchGreaterPowerUpAd={triggerGreaterPowerUpChoice}
+          onClose={() => setShowShop(false)}
+        />
       )}
 
       {showLiveOps && (
         <LiveOpsModal
           profile={profile}
           onClaimMilestone={onClaimMilestone}
+          onClaimHolidayMilestone={onClaimHolidayMilestone}
+          onSelectHolidayEvent={onSelectHolidayEvent}
+          onOpenShopTimed={() => {
+            setShowLiveOps(false);
+            setShowShop(true);
+          }}
           onClose={() => setShowLiveOps(false)}
         />
       )}

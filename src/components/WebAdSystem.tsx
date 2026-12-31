@@ -21,20 +21,20 @@ declare global {
 const SPONSOR_CREATIVES = [
   {
     brand: 'Aether Cloud Studio',
-    headline: 'Chơi game HTML5 tốc độ cao ngay trên trình duyệt — không cần tải app',
-    cta: 'Khám phá đối tác',
+    headline: 'Instant HTML5 casual games in any browser — zero heavy downloads',
+    cta: 'Explore Partner',
     accent: 'from-amber-500/25 via-[#18202C] to-[#121822]',
   },
   {
     brand: 'KilnCraft Mobile Deals',
-    headline: 'Ưu đãi gói tài nguyên tuần này · Tăng tốc tiến độ 108 vòng chơi',
-    cta: 'Xem ưu đãi Web',
+    headline: 'Weekly starter packs & seasonal festival rewards across 158+ stages',
+    cta: 'View Web Offer',
     accent: 'from-emerald-500/20 via-[#18202C] to-[#121822]',
   },
   {
-    brand: 'NovaPlay Web Games Network',
-    headline: 'Mạng lưới Web Game Casual — Tích hợp H5 AdBreak & Rewarded Video',
-    cta: 'Tìm hiểu thêm',
+    brand: 'NovaPlay Open Web',
+    headline: 'Open Web Casual Games Network — Supporting free cross-platform play',
+    cta: 'Learn More',
     accent: 'from-sky-500/20 via-[#18202C] to-[#121822]',
   },
 ];
@@ -379,14 +379,14 @@ export const WebBannerAdSlot: React.FC<WebBannerAdSlotProps> = ({
   };
 
   return (
-    <div className="w-full bg-[#10161F] border-t border-white/10 px-4 py-2.5">
+    <div className="w-full bg-[#10161F] border-t border-white/10 px-4 py-2.5 pb-safe">
       <div className="max-w-[1380px] mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-3 min-w-0">
           <span className="font-mono-num text-[11px] text-[#8E877D] shrink-0">ADSPACE · 728×90</span>
           <span className="font-semibold text-amber-300 shrink-0">{item.brand}</span>
           <span className="text-[#C8C0B4] truncate hidden sm:inline">
             {clickedToast
-              ? `Đã ghi nhận AdSpace Impression & Click tại Màn ${levelId}!`
+              ? `Ad impression & click logged on Level ${levelId}!`
               : item.headline}
           </span>
         </div>
@@ -395,17 +395,17 @@ export const WebBannerAdSlot: React.FC<WebBannerAdSlotProps> = ({
           <button
             type="button"
             onClick={handleClickBanner}
-            className="px-3 py-1.5 text-xs font-medium bg-[#18202C] hover:bg-[#222D3D] border border-white/12 text-[#E5DEC9] rounded-md cursor-pointer whitespace-nowrap"
+            className="min-h-[38px] px-3 py-1.5 text-xs font-medium bg-[#18202C] hover:bg-[#222D3D] border border-white/12 text-[#E5DEC9] rounded-lg cursor-pointer whitespace-nowrap"
           >
-            Xem đối tác
+            Visit Sponsor
           </button>
           <button
             type="button"
             onClick={onTriggerBonusAd}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-[#12161E] rounded-md cursor-pointer whitespace-nowrap"
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-400 hover:bg-amber-300 text-[#12161E] rounded-lg cursor-pointer whitespace-nowrap"
           >
             <Tv className="w-3.5 h-3.5" />
-            <span>Xem Ad +1 Búa</span>
+            <span>Watch Ad · Power-Ups</span>
           </button>
         </div>
       </div>
@@ -473,10 +473,10 @@ export const WebRectangleAdSpace: React.FC<WebRectangleAdSpaceProps> = ({
               onClickSlot();
               setTimeout(() => setClicked(false), 2400);
             }}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#222D3D] hover:bg-[#2B394D] text-[#F7F3EA] rounded-lg cursor-pointer"
+            className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-[#222D3D] hover:bg-[#2B394D] text-[#F7F3EA] rounded-xl cursor-pointer"
           >
             <ExternalLink className="w-3.5 h-3.5 text-amber-300" />
-            <span>{clicked ? `Đã ghi nhận click (Lv.${levelId})` : 'Khám phá Sponsor'}</span>
+            <span>{clicked ? `Sponsor Click Logged (Lv.${levelId})` : 'Explore Sponsor'}</span>
           </button>
         </div>
       )}

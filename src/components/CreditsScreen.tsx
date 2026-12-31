@@ -25,9 +25,9 @@ export const CreditsScreen: React.FC<CreditsScreenProps> = ({ adConfig, onNaviga
   const [activeTab, setActiveTab] = useState<CreditsTab>('credits');
 
   return (
-    <div className="min-h-screen w-full bg-[#0D1219] text-[#F3EFE6] flex flex-col justify-between">
+    <div className="min-h-[100dvh] w-full bg-[#0D1219] text-[#F3EFE6] flex flex-col justify-between">
       {/* Clean Header */}
-      <header className="w-full px-5 sm:px-8 py-4 bg-[#111721] border-b border-white/10 flex items-center justify-between gap-4">
+      <header className="w-full pt-safe px-5 sm:px-8 py-4 bg-[#111721] border-b border-white/10 flex items-center justify-between gap-4">
         <button
           type="button"
           onClick={() => onNavigate('START')}
@@ -65,8 +65,8 @@ export const CreditsScreen: React.FC<CreditsScreenProps> = ({ adConfig, onNaviga
             Credits, Privacy &amp; Terms
           </h1>
           <p className="text-sm sm:text-base text-[#C8C0B4] leading-relaxed">
-            A calm ceramic cluster-matching puzzle designed for crisp touch play across 108
-            handcrafted kiln chambers.
+            A calm ceramic cluster-matching puzzle designed for crisp touch play across 158+
+            handcrafted and endless kiln chambers.
           </p>
         </section>
 
@@ -120,8 +120,8 @@ export const CreditsScreen: React.FC<CreditsScreenProps> = ({ adConfig, onNaviga
                 <p className="text-xs text-amber-400 font-medium">Game &amp; Level Design</p>
                 <h2 className="text-base font-semibold text-[#F7F3EA]">Sunstone Kiln Studio</h2>
                 <p className="text-xs text-[#B5AEA2] leading-relaxed">
-                  11 chapters and 108 paced ceramic puzzle chambers featuring Clay Crates,
-                  Sun-Seals, Line Kilns, Bombs, and Sunstone Prisms.
+                  16+ chapters and 158+ paced ceramic puzzle chambers featuring Clay Crates,
+                  Sun-Seals, Basalt Walls, Ember Kegs, Ash Blight, and endless generation.
                 </p>
               </div>
 
@@ -176,10 +176,10 @@ export const CreditsScreen: React.FC<CreditsScreenProps> = ({ adConfig, onNaviga
                 2. Advertising &amp; Google AdSense Disclosure
               </h2>
               <p>
-                To keep all 108 levels free to play, Sunstone displays clearly labeled banner,
-                interstitial, and optional rewarded web advertisements powered by Google AdSense
-                and partner networks. Third-party vendors, including Google, may use cookies to
-                serve ads based on your prior visits to this website or other websites.
+                To keep all 158+ &amp; endless levels free to play, Sunstone displays clearly labeled
+                banner, interstitial, and optional rewarded web advertisements powered by Google
+                AdSense and partner networks. Third-party vendors, including Google, may use cookies
+                to serve ads based on your prior visits to this website or other websites.
               </p>
               <p>
                 Google&apos;s use of advertising cookies enables it and its partners to serve
@@ -258,7 +258,7 @@ export const CreditsScreen: React.FC<CreditsScreenProps> = ({ adConfig, onNaviga
               className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium text-[#E5DEC9] hover:text-amber-300 bg-[#18202C] hover:bg-[#222D3D] border border-white/10 rounded-xl transition-colors cursor-pointer"
             >
               <SlidersHorizontal className="w-4 h-4 text-amber-400" />
-              <span>108-Level Balance &amp; AdSense Console</span>
+              <span>Level Balance &amp; AdSense Console</span>
             </button>
           </div>
         </section>
@@ -267,8 +267,8 @@ export const CreditsScreen: React.FC<CreditsScreenProps> = ({ adConfig, onNaviga
       </main>
 
       {/* Footer */}
-      <footer className="px-6 py-4 text-center text-xs text-[#8E877D] border-t border-white/10">
-        Sunstone · Ceramic Cluster Puzzle · Crafted for Casual Play
+      <footer className="px-6 pt-4 pb-safe pb-4 text-center text-xs text-[#8E877D] border-t border-white/10">
+        Sunstone · Ceramic Cluster Puzzle · Crafted for iOS, Android &amp; Web
       </footer>
     </div>
   );

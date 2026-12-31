@@ -10,6 +10,7 @@ import {
   Star,
   Tv,
 } from 'lucide-react';
+import { BOARD_THEMES } from '../data/holidayEvents';
 import {
   AdConfig,
   AppWorkspace,
@@ -52,11 +53,12 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
   const isWin = result.outcome === 'win';
   const displayCoins = result.doubledClaimed ? result.coinsEarned * 2 : result.coinsEarned;
   const displayFlames = result.doubledClaimed ? result.flamesEarned * 2 : result.flamesEarned;
+  const equippedThemeMeta = BOARD_THEMES[profile.equippedTheme] ?? BOARD_THEMES.basalt_hearth;
 
   return (
-    <div className="min-h-screen w-full bg-[#0D1219] text-[#F3EFE6] flex flex-col justify-between">
+    <div className={`min-h-[100dvh] w-full ${equippedThemeMeta.pageBgClass} text-[#F3EFE6] flex flex-col justify-between`}>
       {/* Calm Header */}
-      <header className="px-6 py-4 flex items-center justify-between border-b border-white/10 bg-[#111721]">
+      <header className="pt-safe px-5 sm:px-6 py-4 flex items-center justify-between border-b border-white/10 bg-[#111721]">
         <div className="flex items-center gap-2.5">
           <SunstoneLogoMark className="w-7 h-7" />
           <span className="font-display text-base font-bold tracking-wide text-[#F7F3EA]">
@@ -78,10 +80,37 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
 
       {/* Center Stage */}
       <main className="flex-1 flex items-center justify-center px-4 py-10">
-        <div className="w-full max-w-lg bg-[#141B24] border border-white/12 rounded-2xl p-7 sm:p-9 text-center shadow-2xl space-y-6">
+        <div className="relative overflow-hidden w-full max-w-lg bg-[#141B24] border border-white/12 rounded-2xl p-7 sm:p-9 text-center shadow-2xl space-y-6">
+          {isWin && (
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+              {[
+                { left: '12%', cx: '-18px', crot: '-160deg', delay: '0ms', color: '#FBBF24' },
+                { left: '24%', cx: '14px', crot: '200deg', delay: '180ms', color: '#3B82F6' },
+                { left: '38%', cx: '-22px', crot: '-210deg', delay: '90ms', color: '#10B981' },
+                { left: '52%', cx: '18px', crot: '180deg', delay: '260ms', color: '#FDE68A' },
+                { left: '66%', cx: '-14px', crot: '-190deg', delay: '140ms', color: '#EF4444' },
+                { left: '78%', cx: '20px', crot: '220deg', delay: '320ms', color: '#8B5CF6' },
+                { left: '88%', cx: '-16px', crot: '-150deg', delay: '60ms', color: '#FBBF24' },
+              ].map((p, idx) => (
+                <span
+                  key={idx}
+                  className="animate-victory-confetti absolute bottom-4 w-2 h-2 rounded-sm"
+                  style={
+                    {
+                      left: p.left,
+                      backgroundColor: p.color,
+                      animationDelay: p.delay,
+                      '--cx': p.cx,
+                      '--crot': p.crot,
+                    } as React.CSSProperties
+                  }
+                />
+              ))}
+            </div>
+          )}
           {isWin ? (
             <>
-              <div className="space-y-1.5">
+              <div className="relative z-10 space-y-1.5">
                 <p className="text-xs font-medium tracking-wider text-amber-400">
                   LEVEL {result.level.id} CLEARED
                 </p>
@@ -91,15 +120,16 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
               </div>
 
               {/* Big Star Display */}
-              <div className="flex items-center justify-center gap-4 py-2">
+              <div className="relative z-10 flex items-center justify-center gap-4 py-2">
                 {[1, 2, 3].map((s) => {
                   const earned = result.stars >= s;
                   return (
                     <Star
                       key={s}
+                      style={earned ? { animationDelay: `${s * 130}ms` } : undefined}
                       className={`w-12 h-12 transition-transform ${
                         earned
-                          ? 'text-amber-400 fill-amber-400 drop-shadow-[0_0_16px_rgba(251,191,36,0.45)] scale-105'
+                          ? 'animate-star-slam text-amber-400 fill-amber-400 drop-shadow-[0_0_16px_rgba(251,191,36,0.45)] scale-105'
                           : 'text-white/12'
                       }`}
                     />
@@ -286,7 +316,7 @@ export const ResultScreen: React.FC<ResultScreenProps> = ({
         adConfig.rectangleAdEnabled &&
         isValidAdSenseClient(adConfig.adsenseClientId) &&
         adConfig.adsenseRectSlotId.trim() && (
-          <footer className="w-full px-4 pb-8">
+          <footer className="w-full px-4 pb-safe pb-8">
             <div className="max-w-3xl mx-auto space-y-4">
               <div className="p-3 bg-[#121822] border border-white/10 rounded-2xl">
                 <p className="text-[10px] uppercase tracking-wide text-[#8E877D] mb-1.5 text-center">

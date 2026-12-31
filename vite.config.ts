@@ -50,14 +50,22 @@ export default defineConfig(({ mode }) => {
           name: 'Sunstone — Casual Puzzle',
           short_name: 'Sunstone',
           description:
-            'Open-access 108-level casual ceramic cluster puzzle web app with offline play, Win Streaks, and LiveOps.',
+            'Open-access 158+ & endless casual ceramic cluster puzzle app with seasonal holiday events, skins, trophies, and offline play.',
           theme_color: '#0D1219',
           background_color: '#0D1219',
           display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
           orientation: 'any',
           start_url: '/',
           scope: '/',
           categories: ['games', 'puzzle', 'entertainment'],
+          shortcuts: [
+            {
+              name: 'Play Next Level',
+              short_name: 'Play',
+              url: '/',
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',

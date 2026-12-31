@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AdScreen } from './components/AdScreen';
+import { AudioThemeModal } from './components/AudioThemeModal';
 import { BalancingStudio } from './components/BalancingStudio';
 import { CreditsScreen } from './components/CreditsScreen';
 import { GameScreen } from './components/GameScreen';
@@ -19,18 +20,29 @@ import {
   DEFAULT_PROFILE,
   LIVEOPS_MILESTONES,
 } from './data/defaultConfig';
+import {
+  BOARD_THEMES,
+  detectCurrentHolidayEvent,
+  getHolidayEventById,
+} from './data/holidayEvents';
 import { generateNextChapterLevels, getChapterMeta } from './data/levelGenerator';
 import {
   ActiveGameSnapshot,
   AdConfig,
   AdImpressionLog,
   AppWorkspace,
+  BoardThemeId,
   EconomyConfig,
   GameResultPayload,
+  GreaterAdRewardOption,
+  HolidayEventId,
   LevelConfig,
+  MusicTrackId,
   PlayerProfile,
   ShopOffer,
   TelemetryEntry,
+  TileSkinId,
+  TrophyId,
 } from './types/game';
 import { soundEngine } from './utils/soundEngine';
 
@@ -96,6 +108,24 @@ export default function App() {
         crossBeam: stored.boosters?.crossBeam ?? DEFAULT_PROFILE.boosters.crossBeam,
         colorNova: stored.boosters?.colorNova ?? DEFAULT_PROFILE.boosters.colorNova,
       },
+      ownedThemes: stored.ownedThemes?.length ? stored.ownedThemes : DEFAULT_PROFILE.ownedThemes,
+      equippedTheme: stored.equippedTheme ?? DEFAULT_PROFILE.equippedTheme,
+      ownedTileSkins: stored.ownedTileSkins?.length
+        ? stored.ownedTileSkins
+        : DEFAULT_PROFILE.ownedTileSkins,
+      equippedTileSkin: stored.equippedTileSkin ?? DEFAULT_PROFILE.equippedTileSkin,
+      ownedTrophies: stored.ownedTrophies ?? DEFAULT_PROFILE.ownedTrophies,
+      equippedTrophy: stored.equippedTrophy ?? null,
+      activeHolidayEventId: stored.activeHolidayEventId ?? detectCurrentHolidayEvent(),
+      holidayTokens: {
+        ...DEFAULT_PROFILE.holidayTokens,
+        ...(stored.holidayTokens ?? {}),
+      },
+      claimedHolidayMilestones: stored.claimedHolidayMilestones ?? [],
+      musicEnabled: stored.musicEnabled ?? DEFAULT_PROFILE.musicEnabled,
+      musicVolume:
+        typeof stored.musicVolume === 'number' ? stored.musicVolume : DEFAULT_PROFILE.musicVolume,
+      musicTrack: stored.musicTrack ?? DEFAULT_PROFILE.musicTrack,
     };
   });
   const [telemetry, setTelemetry] = useState<TelemetryEntry[]>(() =>
@@ -113,11 +143,55 @@ export default function App() {
   const [activeResult, setActiveResult] = useState<GameResultPayload | null>(null);
   const [activeAdRequest, setActiveAdRequest] = useState<ActiveAdRequest | null>(null);
   const [mapShopOpen, setMapShopOpen] = useState(false);
+  const [mapShopTab, setMapShopTab] = useState<
+    'timed_event' | 'themes' | 'trophies' | 'boosters' | 'bundles'
+  >('timed_event');
   const [mapLiveOpsOpen, setMapLiveOpsOpen] = useState(false);
+  const [audioThemeOpen, setAudioThemeOpen] = useState(false);
 
+  // Sync sound effects & relaxing song selection with player profile
   useEffect(() => {
-    soundEngine.enabled = profile.soundEnabled;
-  }, [profile.soundEnabled]);
+    const themeMeta = BOARD_THEMES[profile.equippedTheme] ?? BOARD_THEMES.basalt_hearth;
+    const resolvedSong =
+      profile.musicTrack === 'auto' ? themeMeta.defaultMusicTrack : profile.musicTrack;
+    soundEngine.setSfxEnabled(profile.soundEnabled);
+    soundEngine.setMusicConfig({
+      enabled: profile.musicEnabled,
+      volume: profile.musicVolume,
+      song: resolvedSong,
+    });
+  }, [
+    profile.soundEnabled,
+    profile.musicEnabled,
+    profile.musicVolume,
+    profile.musicTrack,
+    profile.equippedTheme,
+  ]);
+
+  // Duck background music cleanly while AdScreen is active
+  useEffect(() => {
+    soundEngine.setAdDucking(workspace === 'AD');
+  }, [workspace]);
+
+  // Unlock Web Audio on first user gesture (iOS Safari, Android Chrome, Desktop) and pause on tab hide
+  useEffect(() => {
+    const handleUnlock = () => {
+      soundEngine.unlock();
+    };
+    const handleVisibility = () => {
+      soundEngine.setTabHidden(document.hidden);
+    };
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('touchstart', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('touchstart', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -138,7 +212,23 @@ export default function App() {
     activeLevelIdx >= 0 && activeLevelIdx < levels.length - 1 ? levels[activeLevelIdx + 1] : null;
 
   const handleToggleSound = useCallback(() => {
+    soundEngine.unlock();
     setProfile((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }));
+  }, []);
+
+  const handleToggleMusic = useCallback(() => {
+    soundEngine.unlock();
+    setProfile((prev) => ({ ...prev, musicEnabled: !prev.musicEnabled }));
+  }, []);
+
+  const handleChangeMusicVolume = useCallback((volume: number) => {
+    soundEngine.unlock();
+    setProfile((prev) => ({ ...prev, musicVolume: Math.max(0, Math.min(1, volume)) }));
+  }, []);
+
+  const handleSelectMusicTrack = useCallback((track: MusicTrackId) => {
+    soundEngine.unlock();
+    setProfile((prev) => ({ ...prev, musicTrack: track, musicEnabled: true }));
   }, []);
 
   const handleRecordTelemetry = useCallback((entry: TelemetryEntry) => {
@@ -500,28 +590,169 @@ export default function App() {
       }
 
       soundEngine.playCoin();
-      setProfile((prev) => ({
-        ...prev,
-        coins:
-          prev.coins -
-          (offer.costType === 'coins' ? offer.costAmount : 0) +
-          (offer.grants.coins ?? 0),
-        gems:
-          prev.gems -
-          (offer.costType === 'gems' ? offer.costAmount : 0) +
-          (offer.grants.gems ?? 0),
-        hearts: offer.grants.hearts ? Math.max(prev.hearts, offer.grants.hearts) : prev.hearts,
-        boosters: {
-          hammer: prev.boosters.hammer + (offer.grants.hammer ?? 0),
-          shuffle: prev.boosters.shuffle + (offer.grants.shuffle ?? 0),
-          crossBeam: prev.boosters.crossBeam + (offer.grants.crossBeam ?? 0),
-          colorNova: prev.boosters.colorNova + (offer.grants.colorNova ?? 0),
-        },
-      }));
+      setProfile((prev) => {
+        const nextThemes =
+          offer.grants.themeId && !prev.ownedThemes.includes(offer.grants.themeId)
+            ? [...prev.ownedThemes, offer.grants.themeId]
+            : prev.ownedThemes;
+        const nextSkins =
+          offer.grants.tileSkinId && !prev.ownedTileSkins.includes(offer.grants.tileSkinId)
+            ? [...prev.ownedTileSkins, offer.grants.tileSkinId]
+            : prev.ownedTileSkins;
+        const nextTrophies =
+          offer.grants.trophyId && !prev.ownedTrophies.includes(offer.grants.trophyId)
+            ? [...prev.ownedTrophies, offer.grants.trophyId]
+            : prev.ownedTrophies;
+
+        return {
+          ...prev,
+          coins:
+            prev.coins -
+            (offer.costType === 'coins' ? offer.costAmount : 0) +
+            (offer.grants.coins ?? 0),
+          gems:
+            prev.gems -
+            (offer.costType === 'gems' ? offer.costAmount : 0) +
+            (offer.grants.gems ?? 0),
+          hearts: offer.grants.hearts ? Math.max(prev.hearts, offer.grants.hearts) : prev.hearts,
+          boosters: {
+            hammer: prev.boosters.hammer + (offer.grants.hammer ?? 0),
+            shuffle: prev.boosters.shuffle + (offer.grants.shuffle ?? 0),
+            crossBeam: prev.boosters.crossBeam + (offer.grants.crossBeam ?? 0),
+            colorNova: prev.boosters.colorNova + (offer.grants.colorNova ?? 0),
+          },
+          ownedThemes: nextThemes,
+          equippedTheme: offer.grants.themeId ?? prev.equippedTheme,
+          ownedTileSkins: nextSkins,
+          equippedTileSkin: offer.grants.tileSkinId ?? prev.equippedTileSkin,
+          ownedTrophies: nextTrophies,
+          equippedTrophy: offer.grants.trophyId ?? prev.equippedTrophy,
+        };
+      });
 
       return { ok: true, message: `Unlocked ${offer.name}!` };
     },
     [profile.coins, profile.gems]
+  );
+
+  const handleEquipTheme = useCallback((themeId: BoardThemeId) => {
+    soundEngine.playForge();
+    setProfile((prev) =>
+      prev.ownedThemes.includes(themeId) ? { ...prev, equippedTheme: themeId } : prev
+    );
+  }, []);
+
+  const handleEquipTileSkin = useCallback((skinId: TileSkinId) => {
+    soundEngine.playForge();
+    setProfile((prev) =>
+      prev.ownedTileSkins.includes(skinId) ? { ...prev, equippedTileSkin: skinId } : prev
+    );
+  }, []);
+
+  const handleEquipTrophy = useCallback((trophyId: TrophyId | null) => {
+    soundEngine.playCoin();
+    setProfile((prev) => {
+      if (trophyId === null) return { ...prev, equippedTrophy: null };
+      return prev.ownedTrophies.includes(trophyId) ? { ...prev, equippedTrophy: trophyId } : prev;
+    });
+  }, []);
+
+  const handleSelectHolidayEvent = useCallback((eventId: HolidayEventId) => {
+    setProfile((prev) => ({ ...prev, activeHolidayEventId: eventId }));
+  }, []);
+
+  const handleClaimHolidayMilestone = useCallback(
+    (eventId: HolidayEventId, milestoneId: string) => {
+      const ev = getHolidayEventById(eventId);
+      const milestone = ev.milestones.find((m) => m.id === milestoneId);
+      if (!milestone) return;
+      soundEngine.playWin();
+
+      setProfile((prev) => {
+        const tokens = prev.holidayTokens[eventId] ?? 0;
+        if (prev.claimedHolidayMilestones.includes(milestoneId) || tokens < milestone.tokensRequired) {
+          return prev;
+        }
+        const unlockedTheme =
+          milestone.rewardType === 'theme' && milestone.unlockId
+            ? (milestone.unlockId as BoardThemeId)
+            : null;
+        const unlockedSkin =
+          milestone.rewardType === 'tileSkin' && milestone.unlockId
+            ? (milestone.unlockId as TileSkinId)
+            : null;
+        const unlockedTrophy =
+          milestone.rewardType === 'trophy' && milestone.unlockId
+            ? (milestone.unlockId as TrophyId)
+            : null;
+
+        return {
+          ...prev,
+          claimedHolidayMilestones: [...prev.claimedHolidayMilestones, milestoneId],
+          coins: prev.coins + (milestone.rewardType === 'coins' ? milestone.amount : 0),
+          gems: prev.gems + (milestone.rewardType === 'gems' ? milestone.amount : 0),
+          boosters: {
+            hammer: prev.boosters.hammer + (milestone.rewardType === 'hammer' ? milestone.amount : 0),
+            shuffle: prev.boosters.shuffle + (milestone.rewardType === 'shuffle' ? milestone.amount : 0),
+            crossBeam:
+              prev.boosters.crossBeam + (milestone.rewardType === 'crossBeam' ? milestone.amount : 0),
+            colorNova:
+              prev.boosters.colorNova +
+              (milestone.rewardType === 'colorNova' || milestone.rewardType === 'trophy'
+                ? milestone.amount
+                : 0),
+          },
+          ownedThemes:
+            unlockedTheme && !prev.ownedThemes.includes(unlockedTheme)
+              ? [...prev.ownedThemes, unlockedTheme]
+              : prev.ownedThemes,
+          equippedTheme: unlockedTheme ?? prev.equippedTheme,
+          ownedTileSkins:
+            unlockedSkin && !prev.ownedTileSkins.includes(unlockedSkin)
+              ? [...prev.ownedTileSkins, unlockedSkin]
+              : prev.ownedTileSkins,
+          equippedTileSkin: unlockedSkin ?? prev.equippedTileSkin,
+          ownedTrophies:
+            unlockedTrophy && !prev.ownedTrophies.includes(unlockedTrophy)
+              ? [...prev.ownedTrophies, unlockedTrophy]
+              : prev.ownedTrophies,
+          equippedTrophy: unlockedTrophy ?? prev.equippedTrophy,
+        };
+      });
+    },
+    []
+  );
+
+  const handleWatchGreaterPowerUpAd = useCallback(
+    (option: GreaterAdRewardOption, returnTo: AppWorkspace) => {
+      setMapShopOpen(false);
+      openAdScreen(
+        {
+          placement: 'rewarded_free_booster',
+          format: 'rewarded',
+          rewardTitle: `${option.title} Unlocked`,
+          rewardSubtitle: option.subtitle,
+          levelId: activeLevelId,
+          onComplete: () => {
+            setProfile((prev) => ({
+              ...prev,
+              coins: prev.coins + (option.grants.coins ?? 0),
+              gems: prev.gems + (option.grants.gems ?? 0),
+              boosters: {
+                hammer: prev.boosters.hammer + (option.grants.hammer ?? 0),
+                shuffle: prev.boosters.shuffle + (option.grants.shuffle ?? 0),
+                crossBeam: prev.boosters.crossBeam + (option.grants.crossBeam ?? 0),
+                colorNova: prev.boosters.colorNova + (option.grants.colorNova ?? 0),
+              },
+            }));
+            soundEngine.playWin();
+          },
+        },
+        returnTo,
+        returnTo
+      );
+    },
+    [activeLevelId, openAdScreen]
   );
 
   const handleClaimMilestone = useCallback((milestoneId: string) => {
@@ -622,6 +853,10 @@ export default function App() {
           onStartPlay={handleStartPlay}
           onNavigate={setWorkspace}
           onToggleSound={handleToggleSound}
+          onOpenAudioTheme={() => {
+            soundEngine.unlock();
+            setAudioThemeOpen(true);
+          }}
         />
       )}
 
@@ -678,14 +913,26 @@ export default function App() {
               setProfile((prev) => ({ ...prev, unlockAllSandbox: !prev.unlockAllSandbox }))
             }
             onToggleSound={handleToggleSound}
-            onOpenShop={() => setMapShopOpen(true)}
+            onOpenAudioTheme={() => {
+              soundEngine.unlock();
+              setAudioThemeOpen(true);
+            }}
+            onOpenShop={() => {
+              setMapShopTab('timed_event');
+              setMapShopOpen(true);
+            }}
             onOpenLiveOps={() => setMapLiveOpsOpen(true)}
             onNavigate={setWorkspace}
           />
           {mapShopOpen && (
             <ShopModal
               profile={profile}
+              initialTab={mapShopTab}
               onBuyOffer={handleBuyOffer}
+              onEquipTheme={handleEquipTheme}
+              onEquipTileSkin={handleEquipTileSkin}
+              onEquipTrophy={handleEquipTrophy}
+              onWatchGreaterPowerUpAd={(opt) => handleWatchGreaterPowerUpAd(opt, 'LEVELS')}
               onClose={() => setMapShopOpen(false)}
             />
           )}
@@ -693,6 +940,13 @@ export default function App() {
             <LiveOpsModal
               profile={profile}
               onClaimMilestone={handleClaimMilestone}
+              onClaimHolidayMilestone={handleClaimHolidayMilestone}
+              onSelectHolidayEvent={handleSelectHolidayEvent}
+              onOpenShopTimed={() => {
+                setMapLiveOpsOpen(false);
+                setMapShopTab('timed_event');
+                setMapShopOpen(true);
+              }}
               onClose={() => setMapLiveOpsOpen(false)}
             />
           )}
@@ -713,9 +967,19 @@ export default function App() {
           onFinishLevel={handleFinishLevel}
           onNavigate={setWorkspace}
           onToggleSound={handleToggleSound}
+          onOpenAudioTheme={() => {
+            soundEngine.unlock();
+            setAudioThemeOpen(true);
+          }}
           onUpdateProfile={setProfile}
           onBuyOffer={handleBuyOffer}
+          onEquipTheme={handleEquipTheme}
+          onEquipTileSkin={handleEquipTileSkin}
+          onEquipTrophy={handleEquipTrophy}
           onClaimMilestone={handleClaimMilestone}
+          onClaimHolidayMilestone={handleClaimHolidayMilestone}
+          onSelectHolidayEvent={handleSelectHolidayEvent}
+          onWatchGreaterPowerUpAd={(opt) => handleWatchGreaterPowerUpAd(opt, 'GAME')}
           onRecordTelemetry={handleRecordTelemetry}
           onTriggerAd={(req) => openAdScreen(req, 'GAME', 'GAME')}
           onBannerClick={handleBannerClick}
@@ -787,6 +1051,23 @@ export default function App() {
           onPlayLevel={launchFreshLevel}
           onClearTelemetry={() => setTelemetry([])}
           onNavigate={setWorkspace}
+        />
+      )}
+
+      {audioThemeOpen && (
+        <AudioThemeModal
+          profile={profile}
+          onToggleSound={handleToggleSound}
+          onToggleMusic={handleToggleMusic}
+          onChangeMusicVolume={handleChangeMusicVolume}
+          onSelectMusicTrack={handleSelectMusicTrack}
+          onEquipTheme={handleEquipTheme}
+          onOpenShopThemes={() => {
+            setWorkspace('LEVELS');
+            setMapShopTab('themes');
+            setMapShopOpen(true);
+          }}
+          onClose={() => setAudioThemeOpen(false)}
         />
       )}
 

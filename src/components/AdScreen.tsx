@@ -76,9 +76,9 @@ export const AdScreen: React.FC<AdScreenProps> = ({ request, adConfig }) => {
   const rewardReady = elapsed >= duration;
 
   return (
-    <div className="min-h-screen w-full bg-[#090D13] text-[#F3EFE6] flex flex-col justify-between">
+    <div className="min-h-[100dvh] w-full bg-[#090D13] text-[#F3EFE6] flex flex-col justify-between">
       {/* Clear Ad Header */}
-      <header className="w-full px-6 py-4 bg-[#10161F] border-b border-white/10 flex items-center justify-between gap-4">
+      <header className="w-full pt-safe px-5 sm:px-6 py-4 bg-[#10161F] border-b border-white/10 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2.5 text-xs text-[#C8C0B4]">
           <Tv className="w-4 h-4 text-amber-400" />
           <span className="font-semibold text-[#F7F3EA]">
@@ -205,7 +205,7 @@ export const AdScreen: React.FC<AdScreenProps> = ({ request, adConfig }) => {
       </main>
 
       {/* Bottom Clear Continue / Exit Bar */}
-      <footer className="w-full px-6 py-4 bg-[#10161F] border-t border-white/10">
+      <footer className="w-full px-5 sm:px-6 py-4 pb-safe bg-[#10161F] border-t border-white/10">
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-4">
           {request.format === 'rewarded' && !rewardReady && request.onDismiss ? (
             <button

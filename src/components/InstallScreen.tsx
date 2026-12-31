@@ -48,9 +48,9 @@ export const InstallScreen: React.FC<InstallScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen w-full bg-[#0D1219] text-[#F3EFE6] flex flex-col justify-between">
+    <div className="min-h-[100dvh] w-full bg-[#0D1219] text-[#F3EFE6] flex flex-col justify-between">
       {/* Clean Header */}
-      <header className="w-full px-5 sm:px-8 py-4 bg-[#111721] border-b border-white/10 flex items-center justify-between gap-4">
+      <header className="w-full pt-safe px-5 sm:px-8 py-4 bg-[#111721] border-b border-white/10 flex items-center justify-between gap-4">
         <button
           type="button"
           onClick={() => onNavigate('START')}
@@ -97,8 +97,8 @@ export const InstallScreen: React.FC<InstallScreenProps> = ({
               Play Sunstone Like a Native App
             </h1>
             <p className="text-sm sm:text-base text-[#C8C0B4] max-w-lg mx-auto leading-relaxed">
-              Add Sunstone to your home screen or desktop for instant full-screen launches and
-              uninterrupted 108-level puzzle sessions — even when you are offline.
+              Add Sunstone to your Android or iPhone/iPad home screen for full-screen native-style
+              launches and uninterrupted 158+ &amp; endless puzzle sessions — even offline.
             </p>
           </div>
         </section>
@@ -238,21 +238,21 @@ export const InstallScreen: React.FC<InstallScreenProps> = ({
             <WifiOff className="w-5 h-5 text-amber-400" />
             <h3 className="text-sm font-semibold text-[#F7F3EA]">Play Offline</h3>
             <p className="text-xs text-[#A8A095] leading-relaxed">
-              All 108 puzzle boards and sound effects load smoothly on flights or commutes.
+              All 158+ puzzle boards, seasonal themes, and sound effects load smoothly offline.
             </p>
           </div>
           <div className="p-4 bg-[#141B24] border border-white/10 rounded-xl space-y-1.5">
             <Smartphone className="w-5 h-5 text-amber-400" />
-            <h3 className="text-sm font-semibold text-[#F7F3EA]">Full-Screen Focus</h3>
+            <h3 className="text-sm font-semibold text-[#F7F3EA]">iOS &amp; Android Ready</h3>
             <p className="text-xs text-[#A8A095] leading-relaxed">
-              Clean edge-to-edge board without browser tabs getting in the way of taps.
+              Edge-to-edge safe-area framing tailored for iOS Safari Home Screen and Android TWA.
             </p>
           </div>
           <div className="p-4 bg-[#141B24] border border-white/10 rounded-xl space-y-1.5">
             <Sparkles className="w-5 h-5 text-amber-400" />
             <h3 className="text-sm font-semibold text-[#F7F3EA]">Saved Automatically</h3>
             <p className="text-xs text-[#A8A095] leading-relaxed">
-              Stars, win streaks, daily quests, and boosters stay safely saved on your device.
+              Stars, trophies, unlocked skins, holiday tokens, and boosters stay saved locally.
             </p>
           </div>
         </section>
@@ -261,8 +261,8 @@ export const InstallScreen: React.FC<InstallScreenProps> = ({
       </main>
 
       {/* Footer */}
-      <footer className="px-6 py-4 text-center text-xs text-[#8E877D] border-t border-white/10">
-        Sunstone Progressive Web App · Free &amp; Open Access
+      <footer className="px-6 pt-4 pb-safe pb-4 text-center text-xs text-[#8E877D] border-t border-white/10">
+        Sunstone Progressive Web App · iOS, Android &amp; Open Web
       </footer>
     </div>
   );

@@ -259,3 +259,27 @@ export const SunstoneLogoMark: React.FC<{ className?: string }> = ({ className =
     <path d="M24 13V16M24 32V35M13 24H16M32 24H35" stroke="#FDE68A" strokeWidth="1.8" strokeLinecap="round" />
   </svg>
 );
+
+export const TrophyGlyph: React.FC<{ accentHex?: string; className?: string }> = ({
+  accentHex = '#FBBF24',
+  className = 'w-9 h-9',
+}) => (
+  <svg viewBox="0 0 40 40" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M12 8H28V16C28 20.4 24.4 24 20 24C15.6 24 12 20.4 12 16V8Z"
+      fill={accentHex}
+      fillOpacity="0.22"
+      stroke={accentHex}
+      strokeWidth="2"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M12 10H7.5C7.5 14.5 9 17 12 17.5M28 10H32.5C32.5 14.5 31 17 28 17.5"
+      stroke={accentHex}
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    />
+    <path d="M20 24V30M14 33H26" stroke={accentHex} strokeWidth="2.2" strokeLinecap="round" />
+    <circle cx="20" cy="14" r="2.3" fill={accentHex} />
+  </svg>
+);

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Calendar,
   Check,
   Coins,
   Download,
@@ -9,6 +10,7 @@ import {
   Gift,
   Heart,
   Lock,
+  Music,
   Play,
   PlusCircle,
   RotateCw,
@@ -21,7 +23,15 @@ import {
 } from 'lucide-react';
 import { buildChaptersForLevels } from '../data/levelGenerator';
 import { DAILY_QUESTS } from '../data/defaultConfig';
+import {
+  BOARD_THEMES,
+  getHolidayCountdownLabel,
+  getHolidayEventById,
+  TROPHIES,
+} from '../data/holidayEvents';
 import { AdConfig, AppWorkspace, LevelConfig, PlayerProfile } from '../types/game';
+import { soundEngine } from '../utils/soundEngine';
+import { TrophyGlyph } from './TileGlyph';
 import { WebBannerAdSlot, WebMultiplexAdSpace, WebRectangleAdSpace } from './WebAdSystem';
 
 interface LevelScreenProps {
@@ -38,6 +48,7 @@ interface LevelScreenProps {
   onBannerClick: (levelId: number) => void;
   onToggleSandboxUnlock: () => void;
   onToggleSound: () => void;
+  onOpenAudioTheme: () => void;
   onOpenShop: () => void;
   onOpenLiveOps: () => void;
   onNavigate: (workspace: AppWorkspace) => void;
@@ -57,6 +68,7 @@ export const LevelScreen: React.FC<LevelScreenProps> = ({
   onBannerClick,
   onToggleSandboxUnlock,
   onToggleSound,
+  onOpenAudioTheme,
   onOpenShop,
   onOpenLiveOps,
   onNavigate,
@@ -111,10 +123,17 @@ export const LevelScreen: React.FC<LevelScreenProps> = ({
     }, 480);
   };
 
+  const activeHoliday = getHolidayEventById(profile.activeHolidayEventId);
+  const holidayCountdown = getHolidayCountdownLabel(activeHoliday);
+  const holidayTokens = profile.holidayTokens[activeHoliday.id] ?? 0;
+  const holidayMax = activeHoliday.milestones[activeHoliday.milestones.length - 1].tokensRequired;
+  const featuredTrophy = profile.equippedTrophy ? TROPHIES[profile.equippedTrophy] : null;
+  const equippedThemeMeta = BOARD_THEMES[profile.equippedTheme] ?? BOARD_THEMES.basalt_hearth;
+
   return (
-    <div className="min-h-screen w-full bg-[#0D1219] text-[#F3EFE6] flex flex-col">
-      {/* Clean Casual Player Header */}
-      <header className="w-full px-4 sm:px-6 py-3.5 bg-[#111721] border-b border-white/10 flex items-center justify-between gap-4">
+    <div className={`min-h-[100dvh] w-full ${equippedThemeMeta.pageBgClass} text-[#F3EFE6] flex flex-col`}>
+      {/* Clean Mobile/Desktop App Header */}
+      <header className="w-full pt-safe px-4 sm:px-6 py-3 bg-[#111721] border-b border-white/10 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -174,7 +193,22 @@ export const LevelScreen: React.FC<LevelScreenProps> = ({
           </button>
           <button
             type="button"
-            onClick={onToggleSound}
+            onClick={() => {
+              soundEngine.unlock();
+              onOpenAudioTheme();
+            }}
+            aria-label="Relaxing Songs & Theme"
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] text-xs font-medium text-amber-300 bg-[#18202C] hover:bg-[#222D3D] border border-amber-400/25 rounded-lg cursor-pointer whitespace-nowrap"
+          >
+            <Music className="w-4 h-4" />
+            <span className="hidden sm:inline">Music</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.unlock();
+              onToggleSound();
+            }}
             aria-label={profile.soundEnabled ? 'Mute sound' : 'Unmute sound'}
             className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center bg-[#18202C] border border-white/10 rounded-lg cursor-pointer"
           >
@@ -227,6 +261,53 @@ export const LevelScreen: React.FC<LevelScreenProps> = ({
               </button>
             )}
           </div>
+        </section>
+
+        {/* Active Holiday Event Spotlight & Showcased Trophy */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <button
+            type="button"
+            onClick={onOpenLiveOps}
+            className="md:col-span-2 p-4 sm:p-5 bg-[#141B24] hover:bg-[#19222E] border border-amber-400/30 rounded-2xl text-left flex items-center justify-between gap-4 cursor-pointer transition-colors"
+          >
+            <div className="space-y-1 min-w-0">
+              <p className="text-xs font-medium text-amber-300 flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {activeHoliday.seasonLabel} · {holidayCountdown}
+                </span>
+              </p>
+              <h2 className="font-display text-lg sm:text-xl font-bold text-[#F7F3EA] truncate">
+                {activeHoliday.name}
+              </h2>
+              <p className="text-xs text-[#A8A095] line-clamp-1">{activeHoliday.bonusRule}</p>
+            </div>
+            <div className="text-right shrink-0">
+              <p className="font-mono-num text-base font-bold text-amber-300">
+                {holidayTokens}/{holidayMax}
+              </p>
+              <p className="text-[11px] text-[#A8A095]">View Event →</p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenShop}
+            className="p-4 sm:p-5 bg-[#141B24] hover:bg-[#19222E] border border-white/10 rounded-2xl text-left flex items-center gap-3.5 cursor-pointer transition-colors"
+          >
+            <div className="w-12 h-12 rounded-xl bg-[#10161E] border border-white/10 flex items-center justify-center shrink-0">
+              <TrophyGlyph accentHex={featuredTrophy?.accentHex ?? '#FBBF24'} className="w-8 h-8" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] text-amber-300 font-medium">Workshop &amp; Trophies</p>
+              <p className="text-sm font-semibold text-[#F7F3EA] truncate">
+                {featuredTrophy ? featuredTrophy.name : 'Skins, Themes & Timed Goods'}
+              </p>
+              <p className="text-xs text-[#A8A095] mt-0.5">
+                {profile.ownedTrophies.length} Trophies · {profile.ownedThemes.length} Themes
+              </p>
+            </div>
+          </button>
         </section>
 
         {/* Horizontal Chapter Selector */}

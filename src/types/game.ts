@@ -128,6 +128,121 @@ export interface AdImpressionLog {
   levelId: number;
 }
 
+export type BoardThemeId =
+  | 'basalt_hearth'
+  | 'frostfire_velvet'
+  | 'celadon_palace'
+  | 'obsidian_gold'
+  | 'sakura_terrace';
+
+export type TileSkinId =
+  | 'classic_glaze'
+  | 'frosted_crystal'
+  | 'gilded_porcelain'
+  | 'solar_iridescent';
+
+export type TrophyId =
+  | 'winter_hearth_chalice'
+  | 'lantern_jade_urn'
+  | 'sakura_crown_vase'
+  | 'ember_keg_cup'
+  | 'grand_kiln_trophy';
+
+export type HolidayEventId =
+  | 'winter_frostfire'
+  | 'lunar_lantern'
+  | 'spring_blossom'
+  | 'midsummer_solar'
+  | 'autumn_harvest';
+
+export interface HolidayMilestone {
+  id: string;
+  tokensRequired: number;
+  label: string;
+  rewardType:
+    | 'coins'
+    | 'gems'
+    | 'hammer'
+    | 'shuffle'
+    | 'crossBeam'
+    | 'colorNova'
+    | 'theme'
+    | 'tileSkin'
+    | 'trophy';
+  amount: number;
+  unlockId?: string;
+}
+
+export interface HolidayEventConfig {
+  id: HolidayEventId;
+  seasonLabel: string;
+  name: string;
+  tagline: string;
+  tokenName: string;
+  bonusRule: string;
+  bannerSrc: string;
+  accentHex: string;
+  dateWindowLabel: string;
+  endMonthDay: [number, number]; // [month 1..12, day]
+  featuredThemeId: BoardThemeId;
+  featuredTrophyId: TrophyId;
+  milestones: HolidayMilestone[];
+}
+
+export type MusicTrackId =
+  | 'auto'
+  | 'aegean_hearth'
+  | 'frostfire_nocturne'
+  | 'celadon_rain'
+  | 'sakura_twilight';
+
+export interface BoardThemeMeta {
+  id: BoardThemeId;
+  name: string;
+  subtitle: string;
+  frameClass: string;
+  scrimClass: string;
+  pageBgClass: string;
+  boardTintClass: string;
+  pageAccentClass: string;
+  previewGradient: string;
+  borderHex: string;
+  defaultMusicTrack: Exclude<MusicTrackId, 'auto'>;
+}
+
+export interface TileSkinMeta {
+  id: TileSkinId;
+  name: string;
+  subtitle: string;
+  tileOverlayClass: string;
+  glossClass: string;
+  ringAccent: string;
+  previewSwatch: string;
+}
+
+export interface TrophyMeta {
+  id: TrophyId;
+  name: string;
+  subtitle: string;
+  rarity: 'Seasonal' | 'Master' | 'Grand';
+  accentHex: string;
+}
+
+export interface GreaterAdRewardOption {
+  id: string;
+  title: string;
+  subtitle: string;
+  badge: string;
+  grants: {
+    coins?: number;
+    gems?: number;
+    hammer?: number;
+    shuffle?: number;
+    crossBeam?: number;
+    colorNova?: number;
+  };
+}
+
 export interface LiveOpsMilestone {
   id: string;
   flamesRequired: number;
@@ -145,11 +260,19 @@ export interface DailyQuest {
   rewardGems: number;
 }
 
+export type ShopCategory =
+  | 'timed_event'
+  | 'themes'
+  | 'trophies'
+  | 'boosters'
+  | 'bundles'
+  | 'currency';
+
 export interface ShopOffer {
   id: string;
   name: string;
   subtitle: string;
-  category: 'boosters' | 'bundles' | 'currency';
+  category: ShopCategory;
   priceLabel: string;
   costType: 'coins' | 'gems' | 'simulated_iap';
   costAmount: number;
@@ -161,8 +284,13 @@ export interface ShopOffer {
     crossBeam?: number;
     colorNova?: number;
     hearts?: number;
+    themeId?: BoardThemeId;
+    tileSkinId?: TileSkinId;
+    trophyId?: TrophyId;
   };
   highlightTag?: string;
+  holidayEventId?: HolidayEventId;
+  timedEndsLabel?: string;
 }
 
 export interface LevelRecord {
@@ -181,6 +309,15 @@ export interface PlayerProfile {
     crossBeam: number;
     colorNova: number;
   };
+  ownedThemes: BoardThemeId[];
+  equippedTheme: BoardThemeId;
+  ownedTileSkins: TileSkinId[];
+  equippedTileSkin: TileSkinId;
+  ownedTrophies: TrophyId[];
+  equippedTrophy: TrophyId | null;
+  activeHolidayEventId: HolidayEventId;
+  holidayTokens: Record<HolidayEventId, number>;
+  claimedHolidayMilestones: string[];
   completedLevels: Record<number, LevelRecord>;
   liveOpsFlames: number;
   claimedMilestones: string[];
@@ -199,6 +336,9 @@ export interface PlayerProfile {
   freeSpinsLeft: number;
   unlockAllSandbox: boolean;
   soundEnabled: boolean;
+  musicEnabled: boolean;
+  musicVolume: number;
+  musicTrack: MusicTrackId;
 }
 
 export interface TelemetryEntry {
